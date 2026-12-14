@@ -139,9 +139,10 @@ def build():
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_bytes(output)
     destination.with_name("temple3-local.gp").write_text(
-        '(defstep :in "custom_assets/jak3/soundbanks/TEMPLE3.SBK"\n'
-        '  :tool \'copy\n'
-        '  :out \'("$OUT/iso/TEMPLE3.SBK"))\n'
+        '''(defstep :in "custom_assets/jak3/soundbanks/TEMPLE3.SBK"
+  :tool 'copy
+  :out '("$OUT/iso/TEMPLE3.SBK"))
+''',
         encoding="ascii",
     )
     print(f"Built {destination}: preserved {len(old_sounds)} sounds; added {CUE.decode()} "
