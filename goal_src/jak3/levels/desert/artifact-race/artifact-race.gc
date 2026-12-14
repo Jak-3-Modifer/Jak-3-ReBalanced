@@ -297,6 +297,8 @@
   )
 
 (defbehavior was-artifact-init-by-other was-artifact ((arg0 artifact-info))
+  (when (and (>= (the int (-> arg0 artifact-type)) 0) (< (the int (-> arg0 artifact-type)) 4))
+    (hero-active-radar-track! self (+ (the int (-> arg0 artifact-type)) 1)))
   (set! (-> self level) (level-get *level* 'desrace1))
   (let ((s5-0 (new 'process 'collide-shape-moving self (collide-list-enum hit-by-player))))
     (set! (-> s5-0 dynam) (copy *standard-dynamics* 'process))

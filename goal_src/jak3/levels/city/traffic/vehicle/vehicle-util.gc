@@ -161,9 +161,25 @@
   (none)
   )
 
+(defun hero-nest-scorpion-in-mud? ((this vehicle))
+  ;; Reuse the vehicle's collision-driven water query: merely flying above
+  ;; a mud region must not eject Jak or prevent boarding.
+  (and (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+       ;; All eggs destroyed closes this node before the return-to-Spargus
+       ;; objective; allow boarding again even if the car is still in mud.
+       (task-node-closed? (game-task-node nest-eggs-introduction))
+       (not (task-node-closed? (game-task-node nest-eggs-resolution)))
+       (= (-> this info vehicle-type) (vehicle-type-u8 v-scorpion))
+       (logtest? (-> this water-flags) (water-flag active))
+       (logtest? (-> this water-flags) (water-flag mud))
+       (logtest? (-> this water-flags) (water-flag touch-water))
+       (let ((level (level-get-target-inside *level*)))
+         (and level (= (-> level info taskname) 'nest)))))
+
 (defmethod check-player-get-on ((this vehicle) (arg0 process-focusable))
   (with-pp
-    (and (not (focus-test? arg0 dead grabbed in-head under-water pole flut tube pilot))
+    (and (not (hero-nest-scorpion-in-mud? this))
+         (not (focus-test? arg0 dead grabbed in-head under-water pole flut tube pilot))
          (or (not (focus-test? arg0 edge-grab)) (logtest? (-> this v-flags) (vehicle-flag player-edge-grabbing)))
          (-> *setting-control* user-current pilot)
          (let ((v1-8 (new 'stack-no-clear 'event-message-block)))

@@ -240,6 +240,14 @@
   (art-group-get-by-name *level* "skel-min-moving-plat" (the-as (pointer level) #f))
   )
 
+(define *hero-mine-engine-power-grace* (the-as time-frame (seconds 2)))
+
+(defun hero-mine-engine-platform? ((this min-moving-plat))
+  (and (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+       (or (string= (-> this name) "min-moving-plat-1")
+           (string= (-> this name) "min-moving-plat-2")
+           (string= (-> this name) "min-moving-plat-3"))))
+
 (defmethod init-from-entity! ((this min-moving-plat) (arg0 entity-actor))
   "Set up a newly created process from the entity that created it."
   (let ((t9-0 (method-of-type mine-platform-base init-from-entity!)))
@@ -310,7 +318,8 @@
             )
       )
     )
-  (if (logtest? (-> this entity extra perm status) (entity-perm-status subtask-complete))
+  (if (or (hero-mine-engine-platform? this)
+          (logtest? (-> this entity extra perm status) (entity-perm-status subtask-complete)))
       (go (method-of-object this active))
       )
   (go (method-of-object this idle))
@@ -344,8 +353,8 @@
        (go-virtual active)
        )
       (('hero-pulse)
-       ;; A Hero Mode Arc Wielder hit can run a linked platform briefly.
-       (set! (-> self hero-pulse-until) (+ (current-time) (seconds 2)))
+       ;; Each confirmed engine hit refreshes two seconds of platform motion.
+       (set! (-> self hero-pulse-until) (+ (current-time) *hero-mine-engine-power-grace*))
        (sync-now! (-> self sync) 0.6)
        (go-virtual active)
        )
@@ -379,9 +388,8 @@
   :event (behavior ((proc process) (argc int) (message symbol) (block event-message-block))
     (case message
       (('hero-pulse)
-       ;; A second Arc Wielder hit refreshes the two-second pulse instead of
-       ;; being ignored while this platform is already moving.
-       (set! (-> self hero-pulse-until) (+ (current-time) (seconds 2)))
+       (when (hero-mine-engine-platform? self)
+         (set! (-> self hero-pulse-until) (+ (current-time) *hero-mine-engine-power-grace*)))
        )
       (else
         (plat-event proc argc message block)
@@ -464,7 +472,8 @@
           )
       (set! (-> self last-frame) f30-0)
       )
-    (when (and (nonzero? (-> self hero-pulse-until))
+    (when (and (not (hero-mine-engine-platform? self))
+               (nonzero? (-> self hero-pulse-until))
                (>= (current-time) (-> self hero-pulse-until))
                )
       (set! (-> self hero-pulse-until) (the-as time-frame 0))
@@ -473,10 +482,14 @@
     (plat-trans)
     )
   :code (behavior ()
-    (process-entity-status! self (entity-perm-status subtask-complete) #t)
-    ;; Normal level scripting keeps its original start delay.  The Hero Mode
-    ;; pulse starts immediately and is stopped by the timer in :trans.
-    (when (zero? (-> self hero-pulse-until))
+    ;; Engine-powered platforms must never persist an automatic activation.
+    ;; Also gate previously activated/save-restored platforms below.
+    (unless (hero-mine-engine-platform? self)
+      (process-entity-status! self (entity-perm-status subtask-complete) #t))
+    ;; Normal level scripting keeps its original start delay. Hero platforms
+    ;; instead gate animation advancement on fresh engine hits below.
+    (when (and (not (hero-mine-engine-platform? self))
+               (zero? (-> self hero-pulse-until)))
       (suspend-for (seconds 2)
         )
       )
@@ -484,11 +497,31 @@
           (s5-0 (vector-x-quaternion! (new 'stack-no-clear 'vector) (-> self root quat)))
           (s4-0 #t)
           )
-      (ja-channel-push! 1 0)
-      (ja-no-eval :group! min-moving-plat-idle-ja :num! min)
-      (sync-now! (-> self sync) 0.6)
+      ;; A pushed channel must receive its animation before ja-num-frames or
+      ;; num-func-loop-set! reads frame-group. Preserve the displayed frame
+      ;; across that initialization for the engine-powered platforms.
+      (let ((held-frame (ja-frame-num 0)))
+        (ja-channel-push! 1 0)
+        (ja-no-eval :group! min-moving-plat-idle-ja :num! min)
+        (when (hero-mine-engine-platform? self)
+          (let ((channel (-> self skel root-channel 0)))
+            (set! (-> channel frame-num) held-frame)
+            (set! (-> channel param 0) held-frame))))
+      (unless (hero-mine-engine-platform? self)
+        (sync-now! (-> self sync) 0.6))
       (until #f
-        (let ((f30-1 (* (get-norm! (-> self sync) 0) (the float (ja-num-frames 0)))))
+        (let ((f30-1
+                (if (hero-mine-engine-platform? self)
+                    ;; Advance from the last displayed frame, not global sync
+                    ;; time: walking away or resuming must not jump the phase.
+                    (let* ((frames (the float (ja-num-frames 0)))
+                           (next (ja-frame-num 0)))
+                      (when (and (not (paused?))
+                                 (< (current-time) (-> self hero-pulse-until)))
+                        (+! next (/ (* frames 300.0 (seconds-per-frame))
+                                    (the float (-> self sync period)))))
+                      (if (>= next frames) (- next frames) next))
+                    (* (get-norm! (-> self sync) 0) (the float (ja-num-frames 0))))))
           (let ((a0-8 (-> self skel root-channel 0)))
             (set! (-> a0-8 param 0) f30-1)
             (joint-control-channel-group-eval! a0-8 (the-as art-joint-anim #f) num-func-loop-set!)
@@ -530,6 +563,7 @@
   (:state-methods
     idle
     active
+    blue-powered
     )
   )
 
@@ -587,6 +621,13 @@
   (art-group-get-by-name *level* "skel-min-rotating-plat" (the-as (pointer level) #f))
   )
 
+(define *hero-mine-rotating-power-duration* (the-as time-frame (seconds 4)))
+
+(defun hero-mine-blue-rotating-plat? ((this min-rotating-plat))
+  (and (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+       (or (string= (-> this name) "min-rotating-plat-1")
+           (string= (-> this name) "min-rotating-plat-2"))))
+
 (defmethod init-from-entity! ((this min-rotating-plat) (arg0 entity-actor))
   "Set up a newly created process from the entity that created it."
   (let ((t9-0 (method-of-type mine-platform-base init-from-entity!)))
@@ -627,11 +668,49 @@
     )
   (ja-post)
   (set! (-> this sound-loop-id) (new-sound-id))
+  ;; Old saved activation flags must not bypass beam power in Hero Mode.
+  (when (hero-mine-blue-rotating-plat? this)
+    (go (method-of-object this blue-powered)))
   (if (logtest? (-> this entity extra perm status) (entity-perm-status subtask-complete))
       (go (method-of-object this active))
       )
   (go (method-of-object this idle))
   )
+
+(defstate blue-powered (min-rotating-plat)
+  :virtual #t
+  :event (behavior ((proc process) (argc int) (message symbol) (block event-message-block))
+    (if (= message 'hero-blue-power)
+        (when (hero-mine-blue-rotating-plat? self)
+          (set-time! (-> self state-time)))
+        (plat-event proc argc message block)))
+  :enter (behavior ()
+    (set! (-> self state-time) (+ (current-time) (seconds -5))))
+  :exit (behavior () (sound-stop (-> self sound-loop-id)))
+  :trans plat-trans
+  :post plat-post
+  :code (behavior ()
+    (let ((held-frame (ja-frame-num 0)))
+      (ja-channel-push! 1 0)
+      ;; Always assign the animation before reading/evaluating its frames.
+      (ja-no-eval :group! min-rotating-plat-idle-ja :num! min)
+      (set! (-> self skel root-channel 0 frame-num) held-frame))
+    (until #f
+      (unless (hero-mine-blue-rotating-plat? self) (go-virtual idle))
+      (if (and (not (paused?))
+               (not (time-elapsed? (-> self state-time) *hero-mine-rotating-power-duration*)))
+          (let* ((frames (the float (ja-num-frames 0)))
+                 ;; Preserve these platforms' existing reverse rotation.
+                 (next (- (ja-frame-num 0)
+                          (/ (* frames 300.0 (seconds-per-frame))
+                             (the float (-> self sync period))))))
+            (when (< next 0.0) (+! next frames))
+            (let ((channel (-> self skel root-channel 0)))
+              (set! (-> channel param 0) next)
+              (joint-control-channel-group-eval! channel (the-as art-joint-anim #f) num-func-loop-set!))
+            (sound-play "min-rotate-plat" :id (-> self sound-loop-id)))
+          (sound-stop (-> self sound-loop-id)))
+      (suspend))))
 
 (defstate idle (min-rotating-plat)
   :virtual #t
@@ -696,6 +775,7 @@
     unstable
     falling
     resetting
+    blue-powered
     )
   )
 
@@ -707,7 +787,9 @@
 
 (defun min-falling-elevator-callback ((arg0 cspace) (arg1 transformq))
   (let ((v1-0 (the-as min-falling-elevator (-> arg0 param1))))
-    (when (and (-> v1-0 next-state) (= (-> v1-0 next-state name) 'running))
+    (when (and (-> v1-0 next-state)
+               (or (= (-> v1-0 next-state name) 'running)
+                   (= (-> v1-0 next-state name) 'blue-powered)))
       (set! (-> v1-0 wheel-angle)
             (the float
                  (sar (shl (the int (+ (-> v1-0 wheel-angle) (* -4.956458 (seconds-per-frame) (-> v1-0 speed)))) 48) 48)
@@ -787,10 +869,128 @@
   (art-group-get-by-name *level* "skel-min-falling-elevator" (the-as (pointer level) #f))
   )
 
+(defun hero-min-falling-elevator-disabled? ((this min-falling-elevator))
+  (and (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+       (let ((name (res-lump-struct (-> this entity) 'name string)))
+         (and name (string= name "min-falling-elevator-1")))))
+
+(defmethod go-arrived-or-waiting ((this min-falling-elevator))
+  ;; Keep the original platform and collision, without starting the ride or
+  ;; entering arrived's collapse sequence on initialization/save reload.
+  (cond ((hero-min-falling-elevator-disabled? this)
+         (go (method-of-object this dormant)))
+        ((hero-mine-blue-elevator? this)
+         (go (method-of-object this blue-powered)))
+        (else ((method-of-type elevator go-arrived-or-waiting) this)))
+  (none))
+
+(define *hero-mine-blue-elevator-powered-speed* (meters 6.25))
+(define *hero-mine-blue-elevator-return-speed* (meters 4))
+(define *hero-mine-blue-elevator-power-grace* (the-as time-frame (seconds 0.15)))
+;; Separate cooldowns: using elevator 9 must not consume elevator 3's refill.
+(define *hero-mine-blue-elevator-refill-used* (new 'static 'array int32 2 0 0))
+(define *hero-mine-blue-elevator-refill-times*
+  (new 'static 'array time-frame 2 (seconds 0) (seconds 0)))
+(define *hero-mine-blue-elevator-refill-cooldown* (the-as time-frame (seconds 20)))
+(define *hero-mine-blue-elevator-ammo-targets* (new 'static 'array float 2 144.0 100.0))
+
+(defun draw-hero-mine-blue-elevator-hint ((lift min-falling-elevator))
+  (when (and (hero-mine-blue-elevator? lift) *target*
+             (not (paused?)) (not (movie?))
+             (not (focus-test? *target* dead teleporting))
+             (send-event lift 'query 'player-standing-on?))
+    (let ((font (new 'stack 'font-context *font-default-matrix* 36 300 0.0
+                    (font-color white) (font-flags shadow kerning middle middle-vert large))))
+      (set-width! font 440)
+      (set-height! font 60)
+      (set-scale! font 0.65)
+      ;; The font has no PAD_DPAD_LEFT shorthand. Use its native composite
+      ;; D-pad with the left segment highlighted, as in Artifact Race's hint.
+      (format (clear *temp-string*)
+        "Press ~Y~3L<PAD_PART_DPAD_L>~Z~22L~+17H~-13V<PAD_PART_DPAD_U>~Z~22L~+17H~+14V<PAD_PART_DPAD_D>~Z~22L~+32H<PAD_PART_DPAD_R>~Z~+56H 2x")
+      (pc-encode-utf8-string *temp-string* *pc-encoded-temp-string*)
+      (print-game-text *pc-encoded-temp-string* font #f 44 (bucket-id hud-draw-hud-alpha))))
+  (none))
+
+(defstate blue-powered (min-falling-elevator)
+  :virtual #t
+  :event (behavior ((proc process) (argc int) (message symbol) (block event-message-block))
+    (case message
+      (('blue-2-power)
+       ;; This message is emitted only by actual Blue-2 beam collision probes.
+       (when (hero-mine-blue-elevator? self)
+         (set-time! (-> self state-time)))
+       #t)
+      (('attack)
+       (when (and (hero-mine-blue-elevator? self) (type? proc gun-blue-shot-2))
+         (set-time! (-> self state-time)))
+       #t)
+      ;; Ordinary trigger/move commands must not start the collapse sequence.
+      (('trigger 'move-to 'jump-to 'bonk) #f)
+      (else (elevator-event proc argc message block))))
+  :enter (behavior ()
+    (set! (-> self state-time) (+ (current-time) (seconds -1)))
+    (logclear! (-> self mask) (process-mask actor-pause sleep sleep-code))
+    (let ((bottom (new 'stack 'vector))
+          (top (new 'stack 'vector)))
+      (get-point-in-path! (-> self path) bottom (-> self bottom-top 0) 'interp)
+      (get-point-in-path! (-> self path) top (-> self bottom-top 1) 'interp)
+      (set! (-> self move-dist) (fmax 1.0 (vector-vector-distance bottom top))))
+    (set! (-> self path-pos)
+          (fmax 0.0 (fmin 1.0 (/ (- (-> self move-pos 0) (-> self bottom-top 0))
+                                 (- (-> self bottom-top 1) (-> self bottom-top 0)))))))
+  :trans (behavior ()
+    (when (not (hero-mine-blue-elevator? self))
+      (go-virtual waiting))
+    (when (not (paused?))
+      (let* ((powered? (not (time-elapsed? (-> self state-time)
+                                          *hero-mine-blue-elevator-power-grace*)))
+             (descending? (= (hero-mine-blue-elevator-index self) 1))
+             (old-y (-> self basetrans y))
+             (speed (if powered? *hero-mine-blue-elevator-powered-speed*
+                        *hero-mine-blue-elevator-return-speed*)))
+        ;; Native bottom/top indices are height-derived: elevator 3's path
+        ;; lists the top first, while elevator 9 lists the bottom first.
+        (seek! (-> self path-pos) (if (if descending? (not powered?) powered?) 1.0 0.0)
+               (/ (* speed (seconds-per-frame)) (-> self move-dist)))
+        (get-point-in-path! (-> self path) (-> self basetrans)
+          (lerp (-> self bottom-top 0) (-> self bottom-top 1) (-> self path-pos)) 'interp)
+        (set! (-> self speed) (* (- (-> self basetrans y) old-y)
+                                (-> self clock frames-per-second)))
+        ;; Keep native moving collision and rider displacement intact.
+        (plat-trans))))
+  :code sleep-code
+  :post (behavior ()
+    (plat-post)
+    ;; plat-trans has now run rider-trans/detect-riders! for this frame.
+    ;; The native standing query compares its contact stamp to current-time,
+    ;; so checking it earlier in :trans always inspected the previous frame.
+    (let ((index (hero-mine-blue-elevator-index self)))
+     (when (and (>= index 0) *target*
+               (not (paused?)) (not (movie?))
+               (not (focus-test? *target* dead teleporting))
+               (or (zero? (-> *hero-mine-blue-elevator-refill-used* index))
+                   (time-elapsed? (-> *hero-mine-blue-elevator-refill-times* index)
+                                  *hero-mine-blue-elevator-refill-cooldown*))
+               (send-event self 'query 'player-standing-on?))
+      (let ((current-ammo (-> *game-info* gun-ammo 2))
+            (ammo-target (-> *hero-mine-blue-elevator-ammo-targets* index)))
+        (when (< current-ammo ammo-target)
+          ;; Start the independent cooldown before granting. Neither firing,
+          ;; leaving/reboarding nor the lift's power timer can bypass it.
+          (set! (-> *hero-mine-blue-elevator-refill-used* index) 1)
+          (set-time! (-> *hero-mine-blue-elevator-refill-times* index))
+          (send-event *target* 'get-pickup (pickup-type ammo-blue)
+            (- ammo-target current-ammo))))))
+    (draw-hero-mine-blue-elevator-hint self)))
+
 (defstate running (min-falling-elevator)
   :virtual #t
   :enter (behavior ()
-    (if (task-node-closed? (game-task-node mine-blow-resolution))
+    (when (hero-mine-blue-elevator? self)
+      (go-virtual blue-powered))
+    (if (or (hero-min-falling-elevator-disabled? self)
+            (task-node-closed? (game-task-node mine-blow-resolution)))
         (go-virtual dormant)
         )
     (let ((t9-2 (-> (method-of-type elevator running) enter)))
@@ -969,6 +1169,41 @@
               :origin-joint-index 4
               )
 
+(defun hero-mine-falling-step-selected? ((this min-falling-step))
+  (or (string= (-> this name) "min-falling-step-2")
+      (string= (-> this name) "min-falling-step-3")
+      (string= (-> this name) "min-falling-step-5")))
+
+(defun hero-mine-falling-step-hidden? ((this min-falling-step))
+  (and (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+       (hero-mine-falling-step-selected? this)
+       (or (task-node-open? (game-task-node mine-explore-introduction))
+           (task-node-closed? (game-task-node mine-explore-introduction)))
+       (not (task-node-closed? (game-task-node mine-explore-resolution)))))
+
+(defun update-hero-mine-falling-step! ((this min-falling-step))
+  ;; Keep the authored process/save state intact; restore the step when the
+  ;; mission ends or its task state is reset, including after save loading.
+  (when (hero-mine-falling-step-selected? this)
+    (if (hero-mine-falling-step-hidden? this)
+        (begin
+          (logior! (-> this draw status) (draw-control-status no-draw))
+          (set-collide-as! (-> this root) (collide-spec))
+          ;; detect-riders! uses collide-with and rideable, not our own
+          ;; collide-as. Disable that direction too and drop cached riders.
+          (set-collide-with! (-> this root) (collide-spec))
+          (set! (-> this root num-riders) (the-as uint 0))
+          (set! (-> this root riders) (the-as (inline-array collide-rider) #f)))
+        (begin
+          (logclear! (-> this draw status) (draw-control-status no-draw))
+          (set-collide-as! (-> this root) (-> this root backup-collide-as))
+          (set-collide-with! (-> this root) (-> this root backup-collide-with)))))
+  (none))
+
+(defbehavior hero-mine-falling-step-post min-falling-step ()
+  (update-hero-mine-falling-step! self)
+  (plat-post))
+
 ;; WARN: Return type mismatch int vs search-info-flag.
 (defmethod get-search-info-flag ((this min-falling-step))
   "Get search-info-flag for this process."
@@ -1034,10 +1269,12 @@
 (defstate idle (min-falling-step)
   :virtual #t
   :parent (min-falling-step plat-base-state)
+  :post hero-mine-falling-step-post
   :event (behavior ((proc process) (argc int) (message symbol) (block event-message-block))
     (case message
       (('attack)
-       (go-virtual lowering)
+       (unless (hero-mine-falling-step-hidden? self)
+         (go-virtual lowering))
        )
       (else
         (plat-event proc argc message block)
@@ -1075,6 +1312,7 @@
 (defstate lowering (min-falling-step)
   :virtual #t
   :parent (min-falling-step plat-base-state)
+  :post hero-mine-falling-step-post
   :event (behavior ((proc process) (argc int) (message symbol) (block event-message-block))
     (plat-event proc argc message block)
     )
@@ -1139,6 +1377,7 @@
 (defstate lowered (min-falling-step)
   :virtual #t
   :parent (min-falling-step plat-base-state)
+  :post hero-mine-falling-step-post
   :code (behavior ()
     (process-entity-status! self (entity-perm-status subtask-complete) #t)
     (ja :group! min-falling-step-falling-a-ja :num! max)
@@ -1162,6 +1401,7 @@
     (t9-0 this arg0)
     )
   (set! (-> this bounce-scale) 204.8)
+  (update-hero-mine-falling-step! this)
   (let* ((sv-16 (new 'static 'res-tag))
          (v1-3 (res-lump-data (-> this entity) 'actor-groups (pointer actor-group) :tag-ptr (& sv-16)))
          )

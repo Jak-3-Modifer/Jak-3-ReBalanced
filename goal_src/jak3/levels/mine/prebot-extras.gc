@@ -72,7 +72,16 @@
 ;; WARN: Return type mismatch int vs search-info-flag.
 (defmethod get-search-info-flag ((this cav-railblocker))
   "Get search-info-flag for this process."
-  (the-as search-info-flag (if (-> this trackable)
+  (the-as search-info-flag (if (or (-> this trackable)
+                                 ;; Aim availability is independent of the
+                                 ;; shot-raised puzzle's damage gate.
+                                 (and (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+                                      (-> this notify-on-die)
+                                      (let ((boss (as-type (-> this notify-on-die extra process) prebot)))
+                                        (and boss (= (-> boss stage) 2)
+                                             (logtest? (-> boss flags) (prebot-flag pf7))
+                                             (-> boss next-state)
+                                             (= (-> boss next-state name) 'watch-pillars)))))
                                24
                                1
                                )
@@ -138,7 +147,12 @@
              (if (logtest? (attack-mask damage) (-> v1-11 mask))
                  (set! f0-0 (-> v1-11 damage))
                  )
-             (if (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+             ;; Phase one now uses the Normal Mode blocker damage response.
+             ;; Keep the existing Hero resistance for subsequent phases.
+             (if (and (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+                      (let ((boss (and (-> self notify-on-die)
+                                       (as-type (-> self notify-on-die extra process) prebot))))
+                        (or (not boss) (!= (-> (the-as prebot boss) stage) 1))))
                  (set! f0-0 (* 0.6666667 f0-0))
                  )
              (set! (-> self hit-points) (fmax 0.0 (- (-> self hit-points) f0-0)))
@@ -823,6 +837,111 @@
     )
   )
 
+;; Native Jak grenade physics/art, with boss ownership and no player-only
+;; muzzle backcheck, proximity targeting, weapon stats, or screen-blur cleanup.
+(deftype prebot-pillar-grenade (gun-red-3-grenade) ())
+
+(define *prebot-grenade-stick-fuse* (seconds 0.6))
+
+(defun prebot-grenade-stick-reaction ((control control-info) (query collide-query) (result vector) (velocity vector))
+  (cshape-reaction-update-state control query velocity)
+  (vector-reset! result)
+  (-> control status))
+
+(defmethod setup-collision! ((this prebot-pillar-grenade))
+  ((method-of-type gun-red-3-grenade setup-collision!) this)
+  (set! (-> this root reaction) prebot-grenade-stick-reaction)
+  (logior! (-> this root root-prim prim-core collide-with) (collide-spec jak player-list))
+  (set! (-> this root backup-collide-with) (-> this root root-prim prim-core collide-with))
+  (none))
+
+(defmethod init-proj-settings! ((this prebot-pillar-grenade))
+  (initialize-skeleton this
+    (the-as skeleton-group (art-group-get-by-name *level* "skel-gun-red-3-grenade" (the-as (pointer level) #f)))
+    (the-as pair 0))
+  ((method-of-type projectile-bounce init-proj-settings!) this)
+  (set! (-> this attack-mode) #f)
+  (set! (-> this part) (create-launch-control group-gun-red3-shot-glow this))
+  (set! (-> this blast-radius) (meters 2))
+  (set! (-> this max-speed) (meters 110))
+  (set! (-> this timeout) (seconds 3))
+  (set! (-> this should-explode-soon?) #f)
+  (set! (-> this immediate-detonation?) #f)
+  (set! (-> this explode-delay-time) (the-as time-frame 0))
+  (set-time! (-> this birth-time))
+  (set-vector! (-> this root scale) 2.5 2.5 2.5 1.0)
+  (sound-play "red3-fire" :position (-> this root trans))
+  (none))
+
+(defmethod projectile-method-32 ((this prebot-pillar-grenade))
+  ((method-of-type projectile projectile-method-32) this))
+
+(defmethod check-should-explode ((this prebot-pillar-grenade))
+  ;; Keep contact detonation and the three-second fuse.
+  ;; Do not run Jak's enemy-proximity check against the firing boss.
+  0)
+
+(defmethod go-impact! ((this prebot-pillar-grenade))
+  (go (method-of-object this sitting))
+  (none))
+
+(defstate sitting (prebot-pillar-grenade)
+  :virtual #t
+  :event projectile-event-handler
+  :enter (behavior ()
+    ;; Retain the contact position without inherited gravity or bounce motion.
+    (vector-reset! (-> self root transv))
+    (set-collide-as! (-> self root) (collide-spec))
+    (set-collide-with! (-> self root) (collide-spec)))
+  :trans (behavior ()
+    (when (time-elapsed? (-> self state-time) *prebot-grenade-stick-fuse*)
+      (go-virtual impact)))
+  :code sleep-code
+  :post (behavior () (transform-post)))
+
+(defmethod projectile-method-39 ((this prebot-pillar-grenade))
+  ;; This hook runs immediately after collision movement. Terrain contacts
+  ;; stick instead of running Jak's grenade bounce damping and sound.
+  (when (logtest? (-> this root status) (collide-status touch-surface impact-surface))
+    (go-impact! this))
+  (none))
+
+(defmethod handle-proj-hit! ((this prebot-pillar-grenade) (other process) (block event-message-block))
+  ;; Raising is handled by the blast, not this earlier sticking contact.
+  (go-impact! this)
+  #t)
+
+(defmethod deactivate ((this prebot-pillar-grenade))
+  ;; Skip the player grenade's global zoom-blur reset.
+  ((method-of-type projectile-bounce deactivate) this)
+  (none))
+
+(defstate impact (prebot-pillar-grenade)
+  :virtual #t
+  :event projectile-event-handler
+  :enter (behavior ()
+    (set-collide-as! (-> self root) (collide-spec))
+    (set-collide-with! (-> self root) (collide-spec))
+    (logior! (-> self draw status) (draw-control-status no-draw)))
+  :code (behavior ()
+    (sound-play "red3-blast" :position (-> self root trans))
+    (let ((params (new 'stack-no-clear 'explosion-init-params)))
+      (vector-copy! (-> params spawn-point) (-> self root trans))
+      (quaternion-identity! (-> params spawn-quat))
+      (set! (-> params radius) (-> self blast-radius))
+      (set! (-> params scale) 1.0)
+      (set! (-> params group) group-gun-red3-shot-explode)
+      (set! (-> params collide-with)
+            (collide-spec backgnd jak crate enemy obstacle vehicle-sphere hit-by-others-list player-list pusher shield))
+      (set! (-> params damage) 2.0)
+      (set! (-> params damage-scale) 1.0)
+      (set! (-> params vehicle-damage-factor) 1.0)
+      (set! (-> params vehicle-impulse-factor) 1.0)
+      (set! (-> params ignore-proc) (-> self owner-handle))
+      (explosion-spawn params self))
+    (while (-> self child) (suspend))
+    (deactivate self)))
+
 (defstate idle (prebot-gun)
   :virtual #t
   :event (behavior ((proc process) (argc int) (message symbol) (block event-message-block))
@@ -856,7 +975,39 @@
            (set! (-> gp-0 attack-id) a0-10)
            )
          (set! (-> gp-0 timeout) (seconds 4))
-         (spawn-projectile prebot-gun-shot gp-0 (ppointer->process (-> self parent)) *default-dead-pool*)
+         (let ((boss (as-type (ppointer->process (-> self parent)) prebot)))
+           ;; The rapid final-phase shots cannot wait for the animated gun
+           ;; axis to finish its shoulder blend. Aim the real projectile at
+           ;; the exposed pillar cap instead of the wall behind/below it.
+           (when (and boss (prebot-hero3? boss) (-> boss next-state)
+                      (= (-> boss next-state name) 'destroy-pillars)
+                      (< (-> boss num-attacks) (the-as uint 5)))
+             (let ((pillar (as-type (handle->process (-> boss pillars (-> boss num-attacks))) prebot-eco-pillar)))
+               (when pillar
+                 (let ((aim (new 'stack 'vector)))
+                   (vector-copy! aim (-> pillar root trans))
+                   (+! (-> aim y) (meters -0.25))
+                   (vector-! (-> gp-0 vel) aim (-> gp-0 pos))
+                   (vector-normalize! (-> gp-0 vel) (meters 60)))
+                 (set! (-> gp-0 target-handle) (process->handle pillar))
+                 (set! (-> gp-0 owner-handle) (process->handle boss))
+                 (set! (-> gp-0 ignore-handle) (process->handle boss)))))
+           (if (and boss (= (-> boss stage) 2)
+                    (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+                    (logtest? (-> boss flags) (prebot-flag pf7)))
+               (let ((aim (new 'stack 'vector)))
+                 (vector-copy! aim (target-pos 0))
+                 (prebot-lead-jak! boss aim)
+                 ;; Solve vertical velocity using the native grenade gravity
+                 ;; and a fixed horizontal launch speed of sixty meters/s.
+                 (let ((flight (fmax 0.2 (/ (vector-vector-xz-distance aim (-> gp-0 pos)) (meters 60)))))
+                   (vector-! (-> gp-0 vel) aim (-> gp-0 pos))
+                   (vector-float/! (-> gp-0 vel) (-> gp-0 vel) flight)
+                   (+! (-> gp-0 vel y) (* 0.5 (meters 45) flight)))
+                 (set! (-> gp-0 owner-handle) (process->handle boss))
+                 (set! (-> gp-0 ignore-handle) (process->handle boss))
+                 (spawn-projectile prebot-pillar-grenade gp-0 boss *default-dead-pool*))
+               (spawn-projectile prebot-gun-shot gp-0 (ppointer->process (-> self parent)) *default-dead-pool*)))
          )
        (if (logtest? (-> group-prebot-launch-critter flags) (sp-group-flag sp13))
            (part-tracker-spawn
@@ -1038,20 +1189,20 @@
     (('attack)
      (when (and (-> self vulnerable) (type? arg0 prebot-gun-shot))
        (let* ((parent (ppointer->process (-> self parent)))
-              (hero-stage-one? (and parent
+              (hero-shot-phase? (and parent
                                     (type? parent prebot)
-                                    (= (-> (the-as prebot parent) stage) 1)
+                                    (= (-> (the-as prebot parent) stage) 2)
                                     (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
                                     (logtest? (-> (the-as prebot parent) flags) (prebot-flag pf7))
                                     )
                                )
               )
-         (when hero-stage-one?
+         (when hero-shot-phase?
            (+! (-> (the-as prebot parent) num-attacks) 1)
            )
          ;; Vanilla pillars still shatter on their first boss projectile.  The
-         ;; Hero Stage 1 pillar shatters only when the fifth impact is received.
-         (when (or (not hero-stage-one?)
+         ;; Hero Stage 2 pillar shatters only when the fifth impact is received.
+         (when (or (not hero-shot-phase?)
                    (>= (-> (the-as prebot parent) num-attacks) (the-as uint 5))
                    )
            (let ((a1-12 (new 'stack 'debris-tuning (the-as uint 1))))
@@ -1085,6 +1236,50 @@
      )
     )
   )
+
+(defstate await-shots (prebot-shot-raised-pillar)
+  :virtual #t
+  :enter (behavior ()
+    (set! (-> self hot) #f)
+    (set! (-> self vulnerable) #f)
+    (ja :num-func num-func-identity :frame-num max)
+    (set! (-> self root trans y) (-> self raise-target))
+    (transform-post))
+  :event (behavior ((proc process) (argc int) (message symbol) (block event-message-block))
+    (let ((boss (as-type (ppointer->process (-> self parent)) prebot)))
+      (if (and boss (= (-> boss stage) 2)
+               (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+               (logtest? (-> boss flags) (prebot-flag pf7)))
+          (let ((shot
+                  (cond
+                    ((type? proc prebot-gun-shot)
+                     (the-as projectile proc))
+                    ((type? proc explosion)
+                     ;; Native blast attacks are sent by the explosion child,
+                     ;; not by its grenade. Retain the grenade's hit identity.
+                     (as-type (ppointer->process (-> proc parent)) prebot-pillar-grenade)))))
+            (when (and (= message 'attack) shot
+                       (= (ppointer->process (-> shot parent)) boss))
+              ;; One physical projectile can produce multiple contact events.
+              (when (!= (-> shot attack-id) (-> self last-shot-id))
+                (set! (-> self last-shot-id) (-> shot attack-id))
+                (when (< (-> self raise-target) (-> self end-y))
+                  (set! (-> self raise-target)
+                        (fmin (-> self end-y)
+                          (+ (-> self raise-target)
+                             (/ (- (-> self end-y) (+ (-> self start-y) *prebot-pillar-cap-height*))
+                                *prebot-pillar-raise-hits*))))
+                  (sound-play "columns-raise" :position (-> self root trans))))))
+          ;; Once this puzzle finishes, retain native destruction behavior.
+          (prebot-eco-pillar-handler proc argc message block))))
+  :trans (behavior ()
+    (unless (paused?)
+      (seek! (-> self root trans y) (-> self raise-target)
+             (* *prebot-pillar-raise-speed* (seconds-per-frame)))))
+  :post (behavior ()
+    (transform-post)
+    (do-push-aways (-> self root)))
+  :code sleep-code)
 
 (defstate wait-to-die (prebot-eco-pillar)
   :virtual #t
@@ -1280,7 +1475,9 @@
     (transform-post)
     )
   :trans (behavior ()
-    (if (< (vector-vector-distance-squared (-> self root trans) (target-pos 0)) (square 16384.0))
+    (if (and (not (and (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+                       (string= (-> self name) "cav-exit-door-1")))
+             (< (vector-vector-distance-squared (-> self root trans) (target-pos 0)) (square 16384.0)))
         (go-virtual rise)
         )
     )

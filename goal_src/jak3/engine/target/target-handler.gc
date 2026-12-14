@@ -140,22 +140,17 @@
                  )
         (set! (-> self attack-info-rec damage) (* (-> self attack-info-rec damage) 0.8))
         )
-      ;; Fruit effects are timed from consumption and do not persist across a
-      ;; reload.  Preserve forced-death/environment modes so softlock escapes
-      ;; and lava behavior remain intact.
-      (when (and (logtest? (-> self game secrets) (game-secrets hero-mode))
-                 (not (attack-mode-is-invinc 'normal s4-0))
-                 (not (time-elapsed? (-> *hero-fruit-shop-info* invulnerable-time)
-                                     (seconds 1))))
-        (return #f))
+      ;; The shared Lemon/Grapefruit/Orange timer now grants resistance, not
+      ;; immunity. Multiply it after Protection I; keep forced-death modes.
       (when (and (logtest? (-> self game secrets) (game-secrets hero-mode))
                  (logtest? (-> self attack-info-rec mask) (attack-mask damage)))
         (let ((resistance 1.0))
-          (when (not (time-elapsed? (-> *hero-fruit-shop-info* raspberry-time)
-                                    (seconds 1)))
+          (when (and (not (attack-mode-is-invinc 'normal s4-0))
+                     (hero-fruit-effect-active? (-> *hero-fruit-shop-info* invulnerable-time) (seconds 1)))
             (set! resistance (* resistance 0.7)))
-          (when (not (time-elapsed? (-> *hero-fruit-shop-info* potato-time)
-                                    (seconds 2)))
+          (when (hero-fruit-effect-active? (-> *hero-fruit-shop-info* raspberry-time) (seconds 1))
+            (set! resistance (* resistance 0.7)))
+          (when (hero-fruit-effect-active? (-> *hero-fruit-shop-info* potato-time) (seconds 2))
             (set! resistance (* resistance 0.7)))
           (set! (-> self attack-info-rec damage)
                 (* (-> self attack-info-rec damage) resistance))))

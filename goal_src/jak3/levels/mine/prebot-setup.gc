@@ -204,6 +204,18 @@
   )
 
 
+;; Separate numeric-only state for Hero phase two; vanilla pillar
+;; layouts and existing save/type layouts remain unchanged.
+(deftype prebot-shot-raised-pillar (prebot-eco-pillar)
+  ((raise-target float)
+   (last-shot-id uint32))
+  (:state-methods await-shots))
+
+(define *prebot-pillar-raise-hits* 4.0)
+;; Reuse the native heat-up cap height so the lowered pillar is shootable.
+(define *prebot-pillar-cap-height* 4300.8)
+(define *prebot-pillar-raise-speed* (meters 8))
+
 (deftype cav-railblocker (process-focusable)
   ((incoming-attack-id   uint32)
    (hit-points           float)
@@ -497,6 +509,11 @@
   (set! (-> self heat-part) (create-launch-control group-prebot-eco-pillar-heat-up self))
   (set! (-> self part) (create-launch-control group-prebot-eco-pillar-grow self))
   (set! (-> self cool-part) (create-launch-control group-prebot-eco-pillar-cool-down self))
+  (when (type? self prebot-shot-raised-pillar)
+    (let ((pillar (the-as prebot-shot-raised-pillar self)))
+      (set! (-> pillar raise-target) (+ (-> self start-y) *prebot-pillar-cap-height*))
+      (set! (-> pillar last-shot-id) (the-as uint 0)))
+    (go (method-of-type prebot-shot-raised-pillar await-shots)))
   (go-virtual heat-up)
   )
 

@@ -1,6 +1,13 @@
 ;;-*-Lisp-*-
 (in-package goal)
 
+(define-extern wvehicle-garage-brakes-active? (function wvehicle symbol))
+(define-extern v-turtle-garage-prepare-brakes! (function wvehicle float none))
+(define-extern v-turtle-garage-wheel-pressure (function wvehicle int float float))
+(define-extern v-turtle-garage-brake-torque (function wvehicle vehicle-wheel-info float float))
+
+(define-extern v-turtle-garage-max-rpm (function wvehicle float float))
+
 (define-extern tough-puppy-manual-gears-active? (function wvehicle symbol))
 (define-extern tough-puppy-clutch-held? (function wvehicle symbol))
 (define-extern tough-puppy-engine-stalled? (function wvehicle object))
@@ -8,8 +15,18 @@
 (define-extern tough-puppy-update-stall! (function wvehicle float float none))
 (define-extern tough-puppy-downshift-grip-scale (function wvehicle vehicle-wheel-info float))
 (define-extern v-turtle-tuning-suspension-spring (function wvehicle vehicle-wheel-info float float))
-(define-extern v-turtle-tuning-suspension-damping (function wvehicle float float))
+(define-extern v-turtle-garage-compression (function wvehicle vehicle-wheel-info float float))
+(define-extern v-turtle-garage-damping-force (function wvehicle vehicle-wheel-info float float float))
 (define-extern v-turtle-tuning-forward-grip (function wvehicle vehicle-wheel-info float float))
+
+(define-extern v-turtle-garage-tire-compliance (function wvehicle vehicle-wheel-info float float))
+(define-extern v-turtle-garage-tire-grip (function wvehicle vehicle-wheel-info vehicle-wheel-surface-type float))
+(define-extern v-turtle-garage-tire-drag (function wvehicle vehicle-wheel-info float))
+(define-extern v-turtle-garage-toe-axis! (function wvehicle vehicle-wheel-info float vector vector none))
+(define-extern v-turtle-garage-camber-grip (function wvehicle vehicle-wheel-info float vector vector float))
+(define-extern v-turtle-garage-camber-force (function wvehicle vehicle-wheel-info float float float))
+
+(define-extern v-mirage-stability-test-sample! (function wvehicle float none))
 
 ;; name: wvehicle-physics.gc
 ;; name in dgo: wvehicle-physics
@@ -170,6 +187,8 @@
       (vector-matrix*! (-> arg0 world-pos) (-> s3-0 probe-local-pos) (-> arg0 mat))
       (vector-rotate*! (-> arg0 probe-dir) (-> s3-0 probe-local-dir) (-> arg0 mat))
       (vector-rotate*! (-> s2-0 wheel-axis) (-> s3-0 local-axis) (-> arg0 mat))
+      (v-turtle-garage-toe-axis! this s1-0 (-> s3-0 x-scale)
+        (-> s2-0 wheel-axis) (-> arg0 mat uvec))
       (vector-float*! (-> arg0 cquery move-dist) (-> arg0 probe-dir) (-> s1-0 travel))
       (set! (-> arg0 cquery radius) (-> s1-0 probe-radius))
       (vector-reset! (-> s3-0 ground-normal))
@@ -254,6 +273,9 @@
   )
 
 (defmethod vehicle-method-97 ((this wvehicle) (arg0 float) (arg1 vehicle-physics-work))
+  (when (wvehicle-garage-brakes-active? this)
+    (v-turtle-garage-prepare-brakes! this arg0)
+    (set! (-> this wheel-braking-torque) 0.0))
   (let ((sv-16 (-> this rbody)))
     (dotimes (s3-0 (-> this info physics-model wheel-count))
       (let* ((s2-0 (-> this wheel s3-0))
@@ -265,6 +287,8 @@
                  )
                )
              )
+        (when (-> s2-0 surface)
+          (set! f30-0 (v-turtle-garage-compression this s1-0 f30-0)))
         (if (>= (-> this info handling cos-ground-effect-angle) (vector-dot (-> s2-0 ground-normal) (-> arg1 mat uvec)))
             (set! f30-0 0.0)
             )
@@ -277,7 +301,8 @@
                           (-> this info extra gravity)
                           f30-0
                           (-> this susp-spring-control)
-                          (v-turtle-tuning-suspension-spring this s1-0 (-> s1-0 suspension-spring))
+                          (v-turtle-garage-tire-compliance this s1-0
+                            (v-turtle-tuning-suspension-spring this s1-0 (-> s1-0 suspension-spring)))
                           )
                        )
                  (f2-5 0.25)
@@ -285,12 +310,12 @@
                  (f0-5 (fmax f0-4 (+ f1-9 (* f2-5
                                              (/ 1.0 f3-0)
                                              (-> this info info mass)
-                                             (v-turtle-tuning-suspension-damping this (-> s1-0 suspension-damping))
+                                             (v-turtle-garage-damping-force this s1-0
+                                               (vector-dot (-> arg1 velocity) (-> s2-0 ground-normal))
+                                               (-> s1-0 suspension-damping))
                                              (dust-demon-suspension-damping-scale
                                                this
-                                               (fmax 0.0 (- (vector-dot (-> arg1 velocity) (-> s2-0 ground-normal))))
-                                               )
-                                             (fmax 0.0 (- (vector-dot (-> arg1 velocity) (-> s2-0 ground-normal))))
+                                               (fmax 0.0 (- (vector-dot (-> arg1 velocity) (-> s2-0 ground-normal)))))
                                              )
                                      )
                              )
@@ -375,6 +400,7 @@
                      (-> s2-1 surface friction)
                      (custom-tire-friction-scale this (-> s2-1 surface surface-type))
                      (tough-puppy-downshift-grip-scale this s1-1)
+                     (v-turtle-garage-tire-grip this s1-1 (-> s2-1 surface surface-type))
                      )
                   )
             )
@@ -409,6 +435,12 @@
         (set! (-> arg1 probe-work-array 0 ground-pos z)
               (- (* -0.25 (/ 1.0 arg0) (-> s2-1 rev) (-> s2-1 inertia)) (-> arg1 probe-work-array 0 ground-pos y))
               )
+        ;; ABS samples the freshly probed wheel contact and angular velocity.
+        (when (wvehicle-garage-brakes-active? this)
+          (set! (-> s2-1 braking-torque)
+                (v-turtle-garage-brake-torque this s1-1
+                  (v-turtle-garage-wheel-pressure this s3-1 arg0)))
+          (+! (-> this wheel-braking-torque) (-> s2-1 braking-torque)))
         (set! (-> arg1 probe-work-array 0 ground-pos w) (fabs (-> s2-1 braking-torque)))
         (set! (-> arg1 probe-work-array 0 ground-pos x)
               (fmax
@@ -422,6 +454,7 @@
                         (-> s2-1 inertia)
                         (-> arg1 probe-work-array 0 ground-normal x)
                         (-> this info handling rolling-resistance)
+                        (v-turtle-garage-tire-drag this s1-1)
                         ;; Sand Shark loses more rolling energy in loose sand.
                         (if (and (= (-> this info vehicle-type) (vehicle-type-u8 v-snake))
                                  (= (-> s2-1 surface surface-type) (vehicle-wheel-surface-type sand)))
@@ -492,7 +525,7 @@
       (set! (-> this engine-rev) (+ f0-78 (* f1-69 (/ 1.0 f2-35))))
       )
     (let* ((f0-80 (-> this engine-rev))
-           (f1-71 (-> this info engine max-rpm))
+           (f1-71 (v-turtle-garage-max-rpm this (-> this info engine max-rpm)))
            (f0-81 (fmin f0-80 (* 0.10471976 f1-71)))
            (f1-74 (-> this info engine min-rpm))
            )
@@ -547,6 +580,8 @@
                 (* (-> s1-2 friction-coef)
                    (-> s1-2 up-force)
                    (-> s2-2 side-grip)
+                   (v-turtle-garage-camber-grip this s2-2 (-> s1-2 x-scale)
+                     (-> s1-2 ground-normal) (-> arg1 mat rvec))
                    (dust-demon-sand-side-grip-scale this s2-2 (-> s1-2 surface surface-type))
                    )
                 )
@@ -557,6 +592,8 @@
                    (dust-demon-sand-forward-grip-scale this s2-2 (-> s1-2 surface surface-type))
                    )
                 )
+          (+! (-> arg1 probe-work-array 0 world-normal z)
+              (v-turtle-garage-camber-force this s2-2 (-> s1-2 x-scale) (-> s1-2 up-force)))
           (let ((f0-106
                   (+ (square (/ (-> arg1 probe-work-array 0 world-normal z) (-> arg1 probe-work-array 0 probe-pos y)))
                      (square (/ (-> arg1 probe-work-array 0 world-normal w) (-> arg1 probe-work-array 0 probe-pos x)))
@@ -593,6 +630,7 @@
         )
       )
     )
+  (v-mirage-stability-test-sample! this arg0)
   0
   (none)
   )

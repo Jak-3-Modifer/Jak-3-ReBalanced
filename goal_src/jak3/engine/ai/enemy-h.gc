@@ -479,3 +479,6 @@
   (logclear! (-> this flags) (enemy-flag look-at-focus))
   (none)
   )
+
+;; Final adjustment after species-specific knockback calculations.
+(define-extern enemy-red1-combo-knockback! (function enemy vector none))

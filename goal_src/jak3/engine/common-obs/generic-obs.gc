@@ -3569,29 +3569,17 @@
     (when (and (time-elapsed? (-> self state-time) (-> self spawn-delay))
                (< (-> self current-part-index) (the-as uint (-> self particle-launchers length)))
                )
-      (when (-> self particle-launchers (-> self current-part-index))
-        (let ((gp-1 (-> self actor-group 0 data (-> self current-part-index) actor extra trans)))
-          (sound-play-by-name (-> self spawn-sound) (new-sound-id) 1024 0 0 (sound-group) gp-1)
-          (cond
-            ((logtest? (-> self particle-launchers (-> self current-part-index) 0 flags) (sp-group-flag sp13))
-             (vector-copy! (-> *launch-matrix* trans) gp-1)
-             (part-tracker-spawn
-               part-tracker-subsampler
-               :to *entity-pool*
-               :group (-> self particle-launchers (-> self current-part-index) 0)
-               )
-             )
-            (else
-              (vector-copy! (-> *launch-matrix* trans) gp-1)
-              (part-tracker-spawn
-                part-tracker
-                :to *entity-pool*
-                :group (-> self particle-launchers (-> self current-part-index) 0)
-                )
-              )
-            )
-          )
-        )
+      ;; A cleared pointer holds raw zero, which differs from the #f symbol.
+      (let ((launcher (-> self particle-launchers (-> self current-part-index))))
+        (when (and launcher (nonzero? launcher))
+          (let ((group (-> launcher 0)))
+            (when (and group (nonzero? group))
+              (let ((pos (-> self actor-group 0 data (-> self current-part-index) actor extra trans)))
+                (sound-play-by-name (-> self spawn-sound) (new-sound-id) 1024 0 0 (sound-group) pos)
+                (vector-copy! (-> *launch-matrix* trans) pos)
+                (if (logtest? (-> group flags) (sp-group-flag sp13))
+                    (part-tracker-spawn part-tracker-subsampler :to *entity-pool* :group group)
+                    (part-tracker-spawn part-tracker :to *entity-pool* :group group)))))))
       (+! (-> self current-part-index) 1)
       (set-time! (-> self state-time))
       )

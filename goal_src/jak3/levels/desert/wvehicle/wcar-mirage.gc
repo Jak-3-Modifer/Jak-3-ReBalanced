@@ -58,6 +58,7 @@
   (none))
 
 (defun close-v-mirage-loadout-menu ()
+  (when *v-mirage-garage-open?* (v-mirage-garage-finish!))
   (set-master-mode 'game)
   (set! *v-mirage-loadout-menu-open?* #f)
   (set! *popup-menu-open* #f)

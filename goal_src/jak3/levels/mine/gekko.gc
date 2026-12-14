@@ -124,6 +124,18 @@
   (new 'static 'fact-info-enemy-defaults :idle-distance (meters 140) :pickup-type 9)
   )
 
+(define *hero-gekko-attack-cooldown* (the-as time-frame (seconds 0.4)))
+(define *hero-gekko-pre-attack-delay* (the-as time-frame (seconds 0.15)))
+
+(defun gekko-attack-cooldown ()
+  (if (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+      *hero-gekko-attack-cooldown*
+      (the-as time-frame (seconds 3))))
+
+(defun gekko-opacity ()
+  ;; Native full opacity is 128; 12.8 gives 10% opacity (90% transparent).
+  (if (logtest? (-> *game-info* secrets) (game-secrets hero-mode)) 12.8 64.0))
+
 (define *gekko-nav-enemy-info*
   (new 'static 'nav-enemy-info
     :use-die-falling #t
@@ -888,7 +900,7 @@
       (sound-play "gekko-slither")
       )
   (cond
-    ((and (time-elapsed? (-> self attack-time) (seconds 3))
+    ((and (time-elapsed? (-> self attack-time) (gekko-attack-cooldown))
           (and (get-focus! self)
                (begin
                  (set! gp-2 (vector-! (new 'stack-no-clear 'vector) (-> self focus-pos) (-> self root trans)))
@@ -1143,7 +1155,7 @@
     (gekko-method-206 self)
     )
   :post (behavior ()
-    (seek! (-> self fade) 64.0 (seconds-per-frame))
+    (seek! (-> self fade) (gekko-opacity) (seconds-per-frame))
     (set! (-> self draw force-fade) (the-as uint (the int (-> self fade))))
     (nav-enemy-simple-post)
     )
@@ -1674,7 +1686,9 @@
     (set-time! (-> self state-time))
     )
   :trans (behavior ()
-    (when (time-elapsed? (-> self state-time) (seconds 0.3))
+    (when (time-elapsed? (-> self state-time)
+                        (if (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+                            *hero-gekko-pre-attack-delay* (the-as time-frame (seconds 0.3))))
       (cond
         ((and (get-focus! self)
               (pointing-toward? self (-> self focus-pos) 8192.0)
@@ -2349,7 +2363,7 @@
          )
     (cond
       ((and v0-0
-            (or (logtest? (-> this flags) (gekko-flag on-wall?)) (time-elapsed? (-> this attack-time) (seconds 3)))
+            (or (logtest? (-> this flags) (gekko-flag on-wall?)) (time-elapsed? (-> this attack-time) (gekko-attack-cooldown)))
             )
        (empty)
        v0-0
@@ -2401,7 +2415,7 @@
         (if v1-4
             (and (or (focus-test? (the-as process-focusable v1-4) disable dead ignore grabbed)
                      (and (not (logtest? (-> this flags) (gekko-flag on-wall?)))
-                          (not (time-elapsed? (-> this attack-time) (seconds 3)))
+                          (not (time-elapsed? (-> this attack-time) (gekko-attack-cooldown)))
                           )
                      )
                  (< (vector-vector-distance (-> this focus-pos) (-> this root trans)) 49152.0)
@@ -2833,10 +2847,10 @@
     (the-as pair 0)
     )
   (setup-enemy! this *gekko-nav-enemy-info*)
-  ;; Keep every Gekko at 50% opacity without changing its collision or AI.
+  ;; Hero Mode is 90% transparent; retain Normal Mode's 50% opacity.
   (logior! (-> this draw status) (draw-control-status force-fade))
-  (set! (-> this draw force-fade) (the-as uint 64))
-  (set! (-> this fade) 64.0)
+  (set! (-> this fade) (gekko-opacity))
+  (set! (-> this draw force-fade) (the-as uint (the int (-> this fade))))
   (set! (-> this scale) (rnd-float-range this 1.15 1.35))
   (let ((f0-1 (-> this scale)))
     (set-vector! (-> this root scale) f0-1 f0-1 f0-1 1.0)

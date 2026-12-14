@@ -262,7 +262,7 @@
   (let ((font
           (new 'stack 'font-context *font-default-matrix* 70 20 0.0
                (font-color orange) (font-flags shadow kerning))))
-    ;; Wide, compact two-line box that stays inside the 4:3 safe area.
+    ;; Compact text box inside the 4:3 safe area; author short explicit lines.
     (set-scale! font 0.48)
     (set-width! font 464)
     (set-height! font 82)
@@ -277,6 +277,54 @@
   (none)
   )
 
+(defun turtle-training-draw-line! ((text string) (x float) (y float) (scale float))
+  ;; Draw single lines with fixed baselines: no multiline wrapping/centering.
+  (let ((font (new 'stack 'font-context *font-default-matrix* 32 20 0.0
+                   (font-color orange) (font-flags shadow kerning large))))
+    (set-width! font 448)
+    (set-height! font 20)
+    (set-scale! font scale)
+    (set! (-> font origin x) x)
+    (set! (-> font origin y) y)
+    (pc-encode-utf8-string text *pc-encoded-temp-string*)
+    (print-game-text *pc-encoded-temp-string* font #f 44 (bucket-id hud-draw-hud-alpha)))
+  (none))
+
+(defun turtle-training-draw-clutch-info! ((controls? symbol))
+  (if controls?
+      (begin
+        (turtle-training-draw-line! "Hold <PAD_L2> to disengage the clutch." 32.0 278.0 0.4)
+        (turtle-training-draw-line! "Release <PAD_L2> to engage the plates" 32.0 300.0 0.4)
+        (turtle-training-draw-line! "and transfer engine power." 32.0 322.0 0.4))
+      (begin
+        (turtle-training-draw-line! "The clutch connects the engine" 32.0 278.0 0.4)
+        (turtle-training-draw-line! "to the transmission." 32.0 300.0 0.4)
+        (turtle-training-draw-line! "It allows smooth starts and gear shifts" 32.0 322.0 0.4)
+        (turtle-training-draw-line! "without stalling or grinding." 32.0 344.0 0.4)))
+  (none))
+
+(defun turtle-training-draw-shift-info! ((upshift? symbol))
+  (if upshift?
+      (begin
+        (turtle-training-draw-line! "Upshifting: Ease off <PAD_X>, hold <PAD_L2>." 32.0 278.0 0.4)
+        (turtle-training-draw-line! "Press <PAD_DPAD_UP> to select the next higher gear," 32.0 300.0 0.4)
+        (turtle-training-draw-line! "and release <PAD_L2>." 32.0 322.0 0.4))
+      (begin
+        (turtle-training-draw-line! "Shifting gears changes how engine power" 32.0 256.0 0.4)
+        (turtle-training-draw-line! "is delivered to the wheels." 32.0 278.0 0.4)
+        (turtle-training-draw-line! "<PAD_L2> disengages the clutch, while" 32.0 300.0 0.4)
+        (turtle-training-draw-line! "<PAD_DPAD_UP_DOWN> selects gears. Releasing <PAD_L2>" 32.0 322.0 0.4)
+        (turtle-training-draw-line! "reconnects engine power." 32.0 344.0 0.4)))
+  (none))
+
+(defun turtle-training-draw-tachometer-info! ()
+  ;; Match the training tachometer's left edge; its bar is at Y=105.
+  (let ((x (* 8.0 (-> *video-params* relative-x-scale))))
+    (turtle-training-draw-line! "Number: current gear." x 124.0 0.32)
+    (turtle-training-draw-line! "Bar: engine RPM." x 144.0 0.32)
+    (turtle-training-draw-line! "Shift before the red section." x 164.0 0.32))
+  (none))
+
 (defun turtle-training-spawn-arrow! ((this task-manager-desert-turtle-training))
   (let ((params (new 'stack-no-clear 'task-arrow-params)))
     (vector-copy! (-> params pos) (-> this goal-pos))
@@ -286,6 +334,11 @@
     (set! (-> this arrow) (process->handle (task-arrow-spawn params this))))
   (none)
   )
+
+(defun turtle-training-live-vehicle ((this task-manager-desert-turtle-training))
+  ;; Handles survive process relocation; raw process pointers do not. Resolve
+  ;; again on each resume before reading vehicle fields or drawable data.
+  (as-type (handle->process (-> this player-vehicle)) wvehicle))
 
 (defmethod task-manager-method-26 ((this task-manager-desert-turtle-training))
   (let ((t9-0 (method-of-type task-manager task-manager-method-26)))
@@ -341,7 +394,11 @@
     ;; Hero Mode first teaches the manual Turtle before revealing checkpoint 1.
     ;; Normal Mode keeps the original automatic-transmission lesson flow.
     (when (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
-      (let ((vehicle (the-as wvehicle (handle->process (-> self player-vehicle))))
+      (suspend-for (seconds 9)
+        (turtle-training-draw-clutch-info! #f))
+      (suspend-for (seconds 7)
+        (turtle-training-draw-clutch-info! #t))
+      (let ((vehicle (turtle-training-live-vehicle self))
             (damaged-hp 0.0))
         ;; Stop one, Start the stalled engine and make one smooth launch in first gear.
         (when vehicle
@@ -351,7 +408,7 @@
                 (the-as vehicle-flag
                         (logclear (-> vehicle v-flags) (vehicle-flag reverse-gear))))
           (tough-puppy-stall-engine! vehicle))
-        (until (and vehicle
+        (until (and (begin (set! vehicle (turtle-training-live-vehicle self)) vehicle)
                     (not (tough-puppy-engine-stalled? vehicle))
                     (= (-> vehicle gear-select) 1)
                     (= (-> vehicle shift-state) 0)
@@ -360,74 +417,52 @@
           (print-hero-training-text
             self
             "While holding <PAD_L2>, hold <PAD_X> to rev the engine.~%Release <PAD_L2> to accelerate.")
-          (set! vehicle (the-as wvehicle (handle->process (-> self player-vehicle))))
+          (set! vehicle (turtle-training-live-vehicle self))
           (suspend))
         (sound-play "special-pickup")
         (suspend-for (seconds 0.35))
 
-        ;; 2. shift that gear nice and good, like a good boy
-        (until (and vehicle
-                    (= (-> vehicle gear-select) 2)
-                    (= (-> vehicle shift-state) 0)
-                    (not (cpad-hold? 0 l2))
-                    (not (tough-puppy-engine-stalled? vehicle)))
-          (print-hero-training-text
-            self
-            "Hold <PAD_L2>, press <PAD_DPAD_UP> to shift to Gear 2,~%then release <PAD_L2>.")
-          (set! vehicle (the-as wvehicle (handle->process (-> self player-vehicle))))
-          (suspend))
-        (sound-play "special-pickup")
-        (suspend-for (seconds 0.35))
-        (until (and vehicle
-                    (= (-> vehicle gear-select) 3)
-                    (= (-> vehicle shift-state) 0)
-                    (not (cpad-hold? 0 l2))
-                    (not (tough-puppy-engine-stalled? vehicle)))
-          (print-hero-training-text
-            self
-            "Hold <PAD_L2>, press <PAD_DPAD_UP> to shift to Gear 3,~%then release <PAD_L2>.")
-          (set! vehicle (the-as wvehicle (handle->process (-> self player-vehicle))))
-          (suspend))
-        (sound-play "special-pickup")
-        (suspend-for (seconds 0.35))
-
-        ;; #3 Let the player identify to not redline the engine or they will die a fiery death HAHHAHA!!!!!!!!
-        (until (and vehicle
+        ;; 2. Learn the tachometer before the clean-shift lesson.
+        (until (and (begin (set! vehicle (turtle-training-live-vehicle self)) vehicle)
                     (>= (-> vehicle engine-rpm) (* 0.75 (-> vehicle info engine max-rpm)))
                     (< (-> vehicle engine-rpm) (* 0.9 (-> vehicle info engine max-rpm))))
-          (print-hero-training-text
-            self
-            "The number shows your current gear.~%The bar shows engine speed. Shift before entering the red section.")
-          (set! vehicle (the-as wvehicle (handle->process (-> self player-vehicle))))
+          (turtle-training-draw-tachometer-info!)
+          (set! vehicle (turtle-training-live-vehicle self))
           (suspend))
         (sound-play "special-pickup")
         (suspend-for (seconds 5)
-          (print-hero-training-text
-            self
-            "The number shows your current gear.~%The bar shows engine speed. Shift before entering the red section."))
+          (turtle-training-draw-tachometer-info!))
+
+        ;; Explain shifting before starting the clean-upshift lesson.
+        (suspend-for (seconds 8)
+          (turtle-training-draw-shift-info! #f))
 
         ;; 4. Damage the Turtle by three HP, then let the shared clean-shift
         ;; reward prove itself by restoring at least one HP.
         ;; Refresh the rider vehicle after the timed prompt; the previous
         ;; process handle may no longer be valid after a level/task transition.
-        (set! vehicle (the-as wvehicle (handle->process (-> self player-vehicle))))
+        (set! vehicle (turtle-training-live-vehicle self))
+        (format #t "[turtle-tutorial] clean-shift lesson started~%")
         (when vehicle
           (set! damaged-hp
                 (fmax 0.1
                       (- (-> vehicle hit-points)
                          (* 3.0 (-> vehicle info damage inv-hit-points)))))
           (set! (-> vehicle hit-points) damaged-hp))
-        (until (and vehicle (> (-> vehicle hit-points) damaged-hp))
-          (print-hero-training-text
-            self
-            "Hold <PAD_L2>, select <PAD_DPAD_UP_DOWN> and match the blue bar end with the orange marker.~%Release <PAD_L2> for a clean shift.")
-          (set! vehicle (the-as wvehicle (handle->process (-> self player-vehicle))))
+        (until (and (begin (set! vehicle (turtle-training-live-vehicle self)) vehicle) (> (-> vehicle hit-points) damaged-hp))
+          (turtle-training-draw-shift-info! #t)
+          (set! vehicle (turtle-training-live-vehicle self))
           (suspend))
+        (format #t "[turtle-tutorial] clean-shift health restored~%")
         (sound-play "g-eco-pickup")
-        (set! (-> vehicle draw color-emissive y) 0.8)
+        (when (and vehicle (-> vehicle draw))
+          (set! (-> vehicle draw color-emissive y) 0.8))
         (suspend-for (seconds 0.3)
           (print-hero-training-text self "Clean shift! Vehicle HP restored."))
-        (set! (-> vehicle draw color-emissive y) 0.0)))
+        ;; The success prompt yields while streaming can move the car.
+        (set! vehicle (turtle-training-live-vehicle self))
+        (when (and vehicle (-> vehicle draw))
+          (set! (-> vehicle draw color-emissive y) 0.0))))
     (when (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
       (vector-copy! (-> self goal-pos) (-> self goal-array 0 pos))
       (turtle-training-spawn-arrow! self))
@@ -457,6 +492,10 @@
     (set! (-> self start-time) 0)
     (suspend-for (seconds 0.25)
       )
+    ;; Rear-view reminder before the brake-to-stop checkpoint, prompt, and timer.
+    (when (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+      (suspend-for (seconds 5)
+        (print-hero-training-text self "Press <PAD_R2> for rear view.")))
     (set! (-> self show-message?) #f)
     (vector-copy! (-> self goal-pos) (-> self goal-array 1 pos))
     (let ((gp-5 (new 'stack-no-clear 'task-arrow-params)))
@@ -493,7 +532,7 @@
     (set-time! (-> self start-time))
     (set-time! (-> self test-time))
     (if (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
-        (let ((vehicle (the-as wvehicle (handle->process (-> self player-vehicle)))))
+        (let ((vehicle (turtle-training-live-vehicle self)))
           (when vehicle
             ;; 6. The brake checkpoint becomes a controlled stall-and-restart
             ;; lesson. Stop all residual motion so the relaunch is unambiguous.
@@ -506,7 +545,7 @@
             (print-hero-training-text
               self
               "Hold <PAD_L2> and press <PAD_X> to restart and rev the engine.~%Release <PAD_L2> to move.")
-            (set! vehicle (the-as wvehicle (handle->process (-> self player-vehicle))))
+            (set! vehicle (turtle-training-live-vehicle self))
             (when (and vehicle
                        (not (tough-puppy-engine-stalled? vehicle))
                        (= (-> vehicle gear-select) 1)
@@ -532,6 +571,22 @@
     (set! (-> self start-time) 0)
     (suspend-for (seconds 0.25)
       )
+    ;; 5. Introduce second gear after the controlled brake/restart.
+    (when (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+      (let ((vehicle (turtle-training-live-vehicle self)))
+        (until (and (begin (set! vehicle (turtle-training-live-vehicle self)) vehicle)
+                    (= (-> vehicle gear-select) 2)
+                    (= (-> vehicle shift-state) 0)
+                    (not (cpad-hold? 0 l2))
+                    (not (tough-puppy-engine-stalled? vehicle)))
+          (print-hero-training-text
+            self
+            "Hold <PAD_L2>, press <PAD_DPAD_UP> to shift to Gear 2,~%then release <PAD_L2>.")
+          (set! vehicle (turtle-training-live-vehicle self))
+          (suspend))
+        (sound-play "special-pickup")
+        (suspend-for (seconds 0.35))
+        ))
     (set! (-> self show-message?) #f)
     (vector-copy! (-> self goal-pos) (-> self goal-array 2 pos))
     (let ((gp-10 (new 'stack-no-clear 'task-arrow-params)))
@@ -564,7 +619,7 @@
         (if (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
             (print-hero-training-text
               self
-              "If stalled, hold <PAD_L2> and <PAD_SQUARE> to rev the engine.~%Release <PAD_L2> to reverse.")
+              "If stalled uphill, hold <PAD_L2> and <PAD_SQUARE> to rev the engine.~%Release <PAD_L2> to reverse.")
             (print-training-text self (text-id text-0588)))
         (let ((v1-176 (handle->process (-> self player-vehicle))))
           (when v1-176
@@ -627,33 +682,42 @@
       (set! (-> gp-16 map-icon) (the-as uint 12))
       (set! (-> self arrow) (process->handle (task-arrow-spawn gp-16 self)))
       )
-    ;; 7. Use the approach to the existing skid corner for a clean 3 -> 2
-    ;; downshift lesson. Assisted Turtle shifts use a 350-RPM clean window.
+    ;; 8-9. Prepare in third gear, then complete a clean downshift to second.
     (when (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
-      (let ((vehicle (the-as wvehicle (handle->process (-> self player-vehicle)))))
-        (until (and vehicle
+      (let ((vehicle (turtle-training-live-vehicle self)))
+        (until (and (begin (set! vehicle (turtle-training-live-vehicle self)) vehicle)
                     (= (-> vehicle gear-select) 3)
                     (= (-> vehicle shift-state) 0)
                     (not (cpad-hold? 0 l2))
                     (not (tough-puppy-engine-stalled? vehicle)))
-          (print-hero-training-text
-            self
+          (print-hero-training-text self
             "Prepare for the skid corner by selecting Gear 3.")
-          (set! vehicle (the-as wvehicle (handle->process (-> self player-vehicle))))
+          (set! vehicle (turtle-training-live-vehicle self))
           (suspend))
-        (until (and vehicle
+        ;; Use the tutorial's existing checkpoint marker during downshifting.
+        (send-event (handle->process (-> self arrow)) 'leave)
+        (set! (-> self arrow) (the-as handle #f))
+        (set! (-> self goal-pos x) (meters 2687.90))
+        (set! (-> self goal-pos y) (meters 23.15))
+        (set! (-> self goal-pos z) (meters 706.86))
+        (turtle-training-spawn-arrow! self)
+        (until (and (begin (set! vehicle (turtle-training-live-vehicle self)) vehicle)
                     (= (-> vehicle gear-select) 2)
                     (= (-> vehicle shift-state) 0)
                     (not (cpad-hold? 0 l2))
                     (not (tough-puppy-engine-stalled? vehicle))
                     (<= *tough-puppy-clutch-mismatch* 350.0))
-          (print-hero-training-text
-            self
-            "Hold <PAD_L2> and press <PAD_DPAD_DOWN> to select a lower gear.~%Tap <PAD_X> until the blue bar matches the orange marker.~%Release <PAD_L2> for a clean downshift.")
-          (set! vehicle (the-as wvehicle (handle->process (-> self player-vehicle))))
+          (turtle-training-draw-line! "Downshifting: Slow down or <PAD_SQUARE>/<PAD_CIRCLE>," 32.0 278.0 0.4)
+          (turtle-training-draw-line! "hold <PAD_L2>, select ~Y~22L<PAD_PART_DPAD_L>~Z~22L~+17H~-13V<PAD_PART_DPAD_U>~Z~3L~+17H~+14V<PAD_PART_DPAD_D>~Z~22L~+32H<PAD_PART_DPAD_R>~Z~+56H and release <PAD_L2>" 32.0 300.0 0.4)
+          (turtle-training-draw-line! "for skidding or dune climbing." 32.0 322.0 0.4)
+          (set! vehicle (turtle-training-live-vehicle self))
           (suspend))
         (sound-play "special-pickup")
-        (suspend-for (seconds 0.35))))
+        (suspend-for (seconds 0.35))
+        (send-event (handle->process (-> self arrow)) 'leave)
+        (set! (-> self arrow) (the-as handle #f))
+        (vector-copy! (-> self goal-pos) (-> self goal-array 4 pos))
+        (turtle-training-spawn-arrow! self)))
     (set! (-> self time-limit) (seconds 45))
     (set-time! (-> self start-time))
     (until #f
@@ -680,6 +744,20 @@
     (set! (-> self start-time) 0)
     (suspend-for (seconds 0.25)
       )
+    (when (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+      (until (cpad-pressed? 0 left)
+        (turtle-training-draw-line! "Press ~Y~3L<PAD_PART_DPAD_L>~Z~22L~+17H~-13V<PAD_PART_DPAD_U>~Z~22L~+17H~+14V<PAD_PART_DPAD_D>~Z~22L~+32H<PAD_PART_DPAD_R>~Z~+56H to boost." 32.0 278.0 0.4)
+        (suspend))
+      (suspend-for (seconds 10)
+        (turtle-training-draw-line! "Downshifting provides more pulling power" 32.0 256.0 0.4)
+        (turtle-training-draw-line! "at lower speeds, helping the vehicle" 32.0 278.0 0.4)
+        (turtle-training-draw-line! "accelerate, climb steep hills, and exit" 32.0 300.0 0.4)
+        (turtle-training-draw-line! "corners while preventing engine stalls." 32.0 322.0 0.4))
+      (suspend-for (seconds 10)
+        (turtle-training-draw-line! "Higher gears let the engine cruise" 32.0 256.0 0.4)
+        (turtle-training-draw-line! "at steady speeds or reach top speed" 32.0 278.0 0.4)
+        (turtle-training-draw-line! "once strong low-gear acceleration" 32.0 300.0 0.4)
+        (turtle-training-draw-line! "is no longer needed." 32.0 322.0 0.4)))
     (vector-copy! (-> self goal-pos) (-> self goal-array 5 pos))
     (let ((gp-19 (new 'stack-no-clear 'task-arrow-params)))
       (vector-copy! (-> gp-19 pos) (-> self goal-pos))

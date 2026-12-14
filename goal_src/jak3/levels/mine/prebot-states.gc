@@ -99,7 +99,33 @@
     )
   )
 
+(define *prebot-hero3-damage-required* 99.0)
+(define *prebot-hero3-pillar-shot-delay* (seconds 0.2))
+(define *prebot-hero3-pillar-fire-speed* 4.0)
+
+(defun prebot-hero3? ((boss prebot))
+  (and (= (-> boss stage) 3)
+       (logtest? (-> *game-info* secrets) (game-secrets hero-mode))))
+
+(defun prebot-hero3-damage-loop? ((boss prebot))
+  (and (prebot-hero3? boss)
+       (logtest? (-> boss flags) (prebot-flag pf8))
+       (-> boss next-state)
+       (let ((state (-> boss next-state name)))
+         (or (= state 'pre-slam) (= state 'slam) (= state 'slam-done)
+             (= state 'sweep) (= state 'sweep-done)))))
+
 (defbehavior prebot-common prebot ()
+  ;; Only the final pillar attempt supplies a minimum usable Freeze reserve.
+  ;; Native Freeze needs two internal eco units; do not change global costs.
+  (when (and (prebot-hero3? self)
+             (logtest? (-> self flags) (prebot-flag pf7))
+             (-> self next-state)
+             (let ((state (-> self next-state name)))
+               (or (= state 'create-pillars) (= state 'watch-pillars) (= state 'destroy-pillars)))
+             *target* (not (focus-test? *target* dead)))
+    (when (< (-> *target* game eco-pill-light) (-> *FACT-bank* lightjak-freeze-min))
+      (set! (-> *target* game eco-pill-light) (-> *FACT-bank* lightjak-freeze-min))))
   (dotimes (gp-0 20)
     (cond
       ((handle->process (-> self ammo gp-0 handle))
@@ -230,14 +256,18 @@
     )
   ;; Rebalanced: each fight stage gives the Prebot a fresh 101 HP.
   (set! (-> self stage-hit-points) 101.0)
-  ;; Hero Stage 1 uses pf7 while its cover-pillar firing phase is active and
+  ;; Hero Stage 2 uses pf7 while its shot-raised pillar phase is active and
   ;; pf8 after its reinforcement/cover checkpoint has been consumed. Clear
-  ;; both whenever this stage is initialized so retries start the full loop.
-  (when (and (= (-> self stage) 1)
+  ;; both whenever a stage is initialized. Stage 3 reuses them for its
+  ;; completed damage objective (pf7) and active slam/sweep loop (pf8).
+  (when (and (or (= (-> self stage) 2) (= (-> self stage) 3))
              (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
              )
     (logclear! (-> self flags) (prebot-flag pf7 pf8))
     )
+  ;; 100 -> 1 is exactly the requested 99-damage combat objective.
+  (when (prebot-hero3? self)
+    (set! (-> self stage-hit-points) (+ *prebot-hero3-damage-required* 1.0)))
   (remove-setting! 'entity-name)
   (when (and (< (-> self stage) 4) (not (handle->process (-> self blocker))))
     (let ((gp-0 (new 'static 'inline-array vector 2 (new 'static 'vector) (new 'static 'vector))))
@@ -268,7 +298,13 @@
       ((or (= v1-39 2) (= v1-39 3))
        (set-setting! 'entity-name "camera-308" 0.0 0)
        (set! (-> self laugh-played) #f)
-       (go-virtual pre-slam)
+       (if (prebot-hero3? self)
+           (begin
+             (set! (-> self gun)
+                   (ppointer->handle (process-spawn prebot-gun "gun-" (-> self root trans) :name "prebot-gun" :to self)))
+             (setup-masks (-> self draw) 0 0)
+             (go-virtual launch-critters))
+           (go-virtual pre-slam))
        )
       (else
         (go-virtual beaten)
@@ -401,12 +437,9 @@
        (set! (-> self minecar-hint-timer) 0)
        0
        )
-     (and (not (and (= (-> self stage) 1)
-                    (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
-                    (logtest? (-> self flags) (prebot-flag pf7))
-                    )
-               )
-          (and (-> self next-state) (let ((v1-21 (-> self next-state name)))
+     ;; The grenade-pillar flag must not make the cart objective invulnerable.
+     ;; Preserve the native pillar-state and elevated-player requirements.
+     (and (and (-> self next-state) (let ((v1-21 (-> self next-state name)))
                                      (or (= v1-21 'watch-pillars) (= v1-21 'destroy-pillars))
                                      )
                )
@@ -415,10 +448,11 @@
      )
     (('attack)
      (let ((attack (the-as attack-info (-> arg3 param 1))))
-        (if (and (-> self next-state)
+        (if (or (prebot-hero3-damage-loop? self)
+                (and (-> self next-state)
                  (or (= (-> self next-state name) 'watch-critters)
                      (and (= (-> self next-state name) 'watch-pillars)
-                          (= (-> self stage) 1)
+                          (= (-> self stage) 2)
                           (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
                           (logtest? (-> self flags) (prebot-flag pf7))
                           )
@@ -428,10 +462,14 @@
                        (or (= group prebot-gun-from-tentacle-ja)
                            (= group prebot-gun-target-ja)
                            (= group prebot-gun-fire-ja)
+                           (and (= (-> self stage) 2)
+                                (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+                                (logtest? (-> self flags) (prebot-flag pf7))
+                                (= group prebot-gun-launch-ja))
                            )
                        )
                   )
-                )
+                ))
            (when (!= (-> attack id) (-> self last-attack-id))
              (set! (-> self last-attack-id) (-> attack id))
              (let ((damage
@@ -690,14 +728,22 @@
                  (deactivate a0-14)
                  )
              )
-           (go-virtual slam)
+           (if (prebot-hero3? self)
+               ;; All pillars were lost: repeat creatures, keeping pf7's
+               ;; completed damage objective until a new fight initializes.
+               (begin
+                 (set! (-> self gun)
+                       (ppointer->handle (process-spawn prebot-gun "gun-" (-> self root trans) :name "prebot-gun" :to self)))
+                 (setup-masks (-> self draw) 0 0)
+                 (go-virtual launch-critters))
+               (go-virtual slam))
            )
          )
         ((let ((v1-39 (ja-group)))
            (and v1-39 (= v1-39 prebot-gun-fire-ja))
            )
          ;; Keep the firing recovery within the 0.75-second 80 RPM window.
-         (ja :num! (seek! max 1.3333334))
+         (ja :num! (seek! max (if (prebot-hero3? self) *prebot-hero3-pillar-fire-speed* 1.3333334)))
          (when (ja-done? 0)
            (ja-channel-push! 1 (seconds 0.2))
            (ja :group! prebot-gun-target-ja :num! min)
@@ -718,15 +764,16 @@
              (blend-on! (-> self shoulder-aim-jm) (seconds 0.25) 1.0 #f)
              (let ((a1-10 (new 'stack-no-clear 'vector)))
                (vector-copy! a1-10 (-> (the-as process-drawable gp-3) root trans))
-               (+! (-> a1-10 y) -14336.0)
+               (+! (-> a1-10 y) (if (prebot-hero3? self) (meters -0.25) -14336.0))
                (set-target! (-> self shoulder-aim-jm) a1-10)
                )
              )
            )
          ;; 80 RPM: one Prebot gun shot every 0.75 seconds.
-         (when (time-elapsed? (-> self state-time) (seconds 0.75))
+         (when (time-elapsed? (-> self state-time) (if (prebot-hero3? self) *prebot-hero3-pillar-shot-delay* (seconds 0.75)))
            (set-time! (-> self state-time))
-           (blend-to-off! (-> self shoulder-aim-jm) (seconds 0.1) #f)
+           (unless (prebot-hero3? self)
+             (blend-to-off! (-> self shoulder-aim-jm) (seconds 0.1) #f))
            (ja-channel-push! 1 (seconds 0.1))
            (cond
              ((and (>= (-> self num-attacks) (the-as uint 4))
@@ -796,22 +843,40 @@
       (+! (-> aim z) (* (-> velocity z) lead-time))))
   (none))
 
+(defun prebot-shot-pillars-raised? ((boss prebot))
+  (dotimes (index 5)
+    (let ((pillar (as-type (handle->process (-> boss pillars index)) prebot-shot-raised-pillar)))
+      (when (or (not pillar)
+                (< (-> pillar root trans y) (- (-> pillar end-y) (meters 0.001))))
+        (return #f))))
+  #t)
+
+(defun prebot-shot-pillar-ready-for-guns? ((boss prebot))
+  (dotimes (index 5)
+    (let ((pillar (as-type (handle->process (-> boss pillars index)) prebot-shot-raised-pillar)))
+      (when (and pillar
+                 (>= (-> pillar root trans y) (- (-> pillar end-y) (meters 0.001))))
+        (return #t))))
+  #f)
+
 (defstate watch-pillars (prebot)
   :virtual #t
   :event prebot-handler
   :enter (behavior ()
     (set-time! (-> self state-time))
-    (if (and (= (-> self stage) 1)
+    (if (and (= (-> self stage) 2)
              (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
              (logtest? (-> self flags) (prebot-flag pf7))
              )
-        ;; In Hero Stage 1 num-attacks counts boss-projectile impacts on the
-        ;; single pillar. no-collision-timer is otherwise unused by Prebot, so
-        ;; it safely tracks continuous cover use without disturbing hints.
+        ;; Hero Stage 2 keeps firing until the damage objective and all five
+        ;; raised pillars are ready. Individual pillars own their hit IDs and
+        ;; heights; reserve num-attacks for the later minecart shot window.
         (begin
           (set! (-> self num-attacks) (the-as uint 0))
           (set! (-> self pillar-hint-timer) 0)
           (set! (-> self no-collision-timer) 0)
+          (unless (prebot-shot-pillar-ready-for-guns? self)
+            (set-setting! 'gun #f 0.0 0))
           )
         (begin
           (cond
@@ -832,7 +897,7 @@
              (set! (-> self num-attacks) (the-as uint 8))
              )
             (else
-              (set! (-> self num-attacks) (the-as uint 5))
+             (set! (-> self num-attacks) (the-as uint (if (prebot-hero3? self) 1 5)))
               )
             )
           )
@@ -842,16 +907,37 @@
     (set-setting! 'entity-name "camera-312" 0.0 0)
     )
   :exit (behavior ()
+    (when (and (= (-> self stage) 2)
+               (logtest? (-> *game-info* secrets) (game-secrets hero-mode)))
+      (remove-setting! 'gun))
     (blend-to-off! (-> self shoulder-aim-jm) (seconds 0.1) #f)
     (prebot-set-cam-slave-fov 11650.845)
     (set-setting! 'entity-name "camera-308" 0.0 0)
     )
   :trans (behavior ()
+    (when (and (= (-> self stage) 2)
+               (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+               (logtest? (-> self flags) (prebot-flag pf7)))
+      (if (prebot-shot-pillar-ready-for-guns? self)
+          (remove-setting! 'gun)
+          (set-setting! 'gun #f 0.0 0)))
+    ;; Keep these same pillars for the minecart objective; never delete and
+    ;; automatically recreate them after the baited-shot puzzle.
+    (when (and (= (-> self stage) 2)
+               (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+               (logtest? (-> self flags) (prebot-flag pf7))
+               (= (-> self stage-hit-points) 1.0)
+               (prebot-shot-pillars-raised? self))
+      (logclear! (-> self flags) (prebot-flag pf7))
+      (logior! (-> self flags) (prebot-flag pf8))
+      (set! (-> self num-attacks) (the-as uint 8))
+      (set! (-> self no-collision-timer) 0)
+      (set-time! (-> self pillar-hint-timer)))
     (when (send-event self 'railblocker-hittable? #f)
       (set! (-> self pillar-hint-timer) 0)
       0
       )
-    (when (and (not (and (= (-> self stage) 1)
+    (when (and (not (and (= (-> self stage) 2)
                          (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
                          (logtest? (-> self flags) (prebot-flag pf7))
                          )
@@ -877,7 +963,7 @@
           )
         )
       )
-    (when (and (not (and (= (-> self stage) 1)
+    (when (and (not (and (= (-> self stage) 2)
                          (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
                          (logtest? (-> self flags) (prebot-flag pf7))
                          )
@@ -911,10 +997,10 @@
         (set! (-> v1-63 user-object 0) (-> self flags))
         )
       )
-    ;; Hero Stage 1 anti-camping rule.  Jak must remain within four meters of
+    ;; Hero Stage 2 anti-camping rule.  Jak must remain within four meters of
     ;; the pillar and the pillar must lie on the boss-to-Jak segment.  Breaking
     ;; either condition resets the continuous four-second cover timer.
-    (when (and (= (-> self stage) 1)
+    (when (and (= (-> self stage) 2)
                (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
                (logtest? (-> self flags) (prebot-flag pf7))
                (not (logtest? (-> self flags) (prebot-flag pf8)))
@@ -975,6 +1061,28 @@
         )
     (let ((v1-68 (ja-group)))
       (cond
+        ;; Match launch-critters' continuous launch animation, rather than
+        ;; returning to the aimed gun pose between grenade launches.
+        ((and (= (-> self stage) 2)
+              (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+              (logtest? (-> self flags) (prebot-flag pf7))
+              (or (= v1-68 prebot-gun-target-ja)
+                  (= v1-68 prebot-gun-fire-ja)
+                  (= v1-68 prebot-gun-launch-ja)))
+         (blend-to-off! (-> self shoulder-aim-jm) (seconds 0.1) #f)
+         (cond
+           ((= v1-68 prebot-gun-launch-ja)
+            ;; One grenade per loop: slower playback also lowers firing RPM.
+            (ja :num! (seek! max 0.45))
+            (when (ja-done? 0)
+              (ja :num-func num-func-identity :frame-num 0.0)
+              (send-event (handle->process (-> self gun)) 'fire)
+              (prebot-light-flash 1.0 0.4 0.0)))
+           (else
+             (ja-channel-push! 1 (seconds 0.2))
+             (ja :group! prebot-gun-launch-ja :num! min)
+             (send-event (handle->process (-> self gun)) 'fire)
+             (prebot-light-flash 1.0 0.4 0.0))))
         ((and v1-68 (= v1-68 prebot-gun-from-tentacle-ja))
          (ja :num! (seek!))
          (when (ja-done? 0)
@@ -985,24 +1093,20 @@
            )
          )
         ((let ((v1-90 (ja-group)))
-           (and v1-90 (= v1-90 prebot-gun-fire-ja))
+           (and v1-90
+                (or (= v1-90 prebot-gun-fire-ja)
+                    (and (= (-> self stage) 2)
+                         (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+                         (= v1-90 prebot-gun-launch-ja))))
            )
          ;; Keep the firing recovery within the 0.75-second 80 RPM window.
          (ja :num! (seek! max 1.3333334))
          (when (ja-done? 0)
            (cond
-             ((and (= (-> self stage) 1)
-                   (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
-                   (logtest? (-> self flags) (prebot-flag pf7))
-                   (= (-> self stage-hit-points) 1.0)
-                   (or (>= (-> self num-attacks) (the-as uint 5))
-                       (not (handle->process (-> self pillars 0)))
-                       )
-                   )
-              (ja-channel-push! 1 (seconds 0.2))
-              (ja :group! prebot-gun-stow-again-ja :num! min)
-              )
-             ((>= (the-as uint 1) (-> self num-attacks))
+             ((and (not (and (= (-> self stage) 2)
+                             (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+                             (logtest? (-> self flags) (prebot-flag pf7))))
+                   (>= (the-as uint 1) (-> self num-attacks)))
               (go-virtual destroy-pillars)
               )
              (else
@@ -1019,23 +1123,11 @@
            )
          (ja :num! (loop!))
          (cond
-           ((and (= (-> self stage) 1)
-                 (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
-                 (logtest? (-> self flags) (prebot-flag pf7))
-                 (= (-> self stage-hit-points) 1.0)
-                 (or (>= (-> self num-attacks) (the-as uint 5))
-                     (not (handle->process (-> self pillars 0)))
-                     )
-                 )
-            (blend-to-off! (-> self shoulder-aim-jm) (seconds 0.1) #f)
-            (ja-channel-push! 1 (seconds 0.2))
-            (ja :group! prebot-gun-stow-again-ja :num! min)
-            )
            ;; 80 RPM: one Prebot gun shot every 0.75 seconds.
            ((time-elapsed? (-> self state-time) (seconds 0.75))
             (send-event (handle->process (-> self gun)) 'fire)
             (prebot-light-flash 1.0 0.4 0.0)
-             (when (not (and (= (-> self stage) 1)
+             (when (not (and (= (-> self stage) 2)
                              (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
                              (logtest? (-> self flags) (prebot-flag pf7))
                              )
@@ -1045,49 +1137,42 @@
             (set-time! (-> self state-time))
             (blend-to-off! (-> self shoulder-aim-jm) (seconds 0.1) #f)
             (ja-channel-push! 1 (seconds 0.1))
-            (ja :group! prebot-gun-fire-ja :num! min)
+            (ja :group! (if (and (= (-> self stage) 2)
+                                 (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+                                 (logtest? (-> self flags) (prebot-flag pf7)))
+                            prebot-gun-launch-ja
+                            prebot-gun-fire-ja)
+                :num! min)
             )
            (else
              (blend-on! (-> self shoulder-aim-jm) (seconds 0.25) 1.0 #f)
              (let ((gp-10 (new 'stack-no-clear 'vector)))
-               (let ((cover-pillar (handle->process (-> self pillars 0))))
-                 (cond
-                   ((and (= (-> self stage) 1)
-                         (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
-                         (logtest? (-> self flags) (prebot-flag pf7))
-                         (= (-> self stage-hit-points) 1.0)
-                         cover-pillar
-                         )
-                    ;; Once Jak completes the firing objective, use the boss's
-                    ;; normal obstacle-destruction shot to finish the cover
-                    ;; pillar. Each impact still follows the existing five-hit
-                    ;; pillar handler before the phase may advance.
-                    (vector-copy! gp-10 (-> (the-as process-drawable cover-pillar) root trans))
-                    (+! (-> gp-10 y) -14336.0)
-                    )
-                   (else
-                     (vector-copy! gp-10 (target-pos 0))
-                     (when (and (= (-> self stage) 1)
-                                (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
-                                (logtest? (-> self flags) (prebot-flag pf7)))
-                       (prebot-lead-jak! self gp-10))
-                     (let ((s5-6
-                            (vector<-cspace!
-                              (new 'stack-no-clear 'vector)
-                              (joint-node prebot-lod0-jg shoulderL)
-                              )
-                           ))
-                       (+! (-> gp-10 y) (-> self shot-extra-y))
-                       (set! (-> s5-6 y) (-> s5-6 x))
-                       (set! (-> s5-6 x) (-> s5-6 z))
-                       (set! (-> s5-6 z) (- (-> s5-6 y)))
-                       (set! (-> s5-6 y) 0.0)
-                       (vector-normalize! s5-6 (-> self shot-extra-xz))
-                       (vector+! gp-10 gp-10 s5-6)
-                       )
-                     )
-                   )
-                 )
+               ;; Keep aiming at Jak, including after the damage objective:
+               ;; the player must bait real shots into the lowered pillars.
+               (vector-copy! gp-10 (target-pos 0))
+               (when (and (= (-> self stage) 2)
+                          (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+                          (logtest? (-> self flags) (prebot-flag pf7)))
+                 (prebot-lead-jak! self gp-10))
+               ;; The shot-raising puzzle needs the firing phase's accurate
+               ;; player aim, without the ordinary pillar phase's miss offset.
+               (unless (and (= (-> self stage) 2)
+                            (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+                            (logtest? (-> self flags) (prebot-flag pf7)))
+                (let ((s5-6
+                      (vector<-cspace!
+                        (new 'stack-no-clear 'vector)
+                        (joint-node prebot-lod0-jg shoulderL)
+                        )
+                     ))
+                 (+! (-> gp-10 y) (-> self shot-extra-y))
+                 (set! (-> s5-6 y) (-> s5-6 x))
+                 (set! (-> s5-6 x) (-> s5-6 z))
+                 (set! (-> s5-6 z) (- (-> s5-6 y)))
+                 (set! (-> s5-6 y) 0.0)
+                 (vector-normalize! s5-6 (-> self shot-extra-xz))
+                 (vector+! gp-10 gp-10 s5-6)
+                 ))
                (set-target! (-> self shoulder-aim-jm) gp-10)
                )
              )
@@ -1180,6 +1265,11 @@
   :virtual #t
   :event prebot-handler
   :enter (behavior ()
+    ;; Re-arm on every retry of stage two's pillar sequence, not just the
+    ;; first entry into this stage. Other stages keep their native growth.
+    (when (and (= (-> self stage) 2)
+               (logtest? (-> *game-info* secrets) (game-secrets hero-mode)))
+      (logior! (-> self flags) (prebot-flag pf7)))
     (set-time! (-> self state-time))
     (set! (-> self num-attacks) (the-as uint 0))
     (set-setting! 'entity-name "camera-309" 0.0 0)
@@ -1200,21 +1290,6 @@
            (s4-0 (new 'stack-no-clear 'vector))
            (v1-0 (-> self stage))
            (gp-0 (cond
-                    ((and (= v1-0 1)
-                          (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
-                          (logtest? (-> self flags) (prebot-flag pf7))
-                          )
-                      ;; Hero Stage 1 creates only the second-shortest pillar. Its
-                     ;; offset is updated below from Jak's position before the
-                     ;; pillar process is spawned.
-                     (new 'static 'boxed-array :type prebot-eco-pillar-launch-spec
-                       (new 'static 'prebot-eco-pillar-launch-spec
-                         :offset (new 'static 'vector :w 1.0)
-                          :height 22528.0
-                          :style 1
-                         )
-                       )
-                     )
                     ((= v1-0 1)
                     (new 'static 'boxed-array :type prebot-eco-pillar-launch-spec
                       (new 'static 'prebot-eco-pillar-launch-spec
@@ -1299,16 +1374,6 @@
                    )
                  )
            )
-      (when (and (= v1-0 1)
-                 (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
-                 (logtest? (-> self flags) (prebot-flag pf7))
-                 (not (handle->process (-> self pillars 0)))
-                 )
-        (vector-! (-> gp-0 0 offset) (target-pos 0) (-> self original-position))
-        ;; Keep the pillar rooted to the arena floor while matching Jak's X/Z.
-        (set! (-> gp-0 0 offset y) 0.0)
-        (set! (-> gp-0 0 offset w) 1.0)
-        )
       (let ((f30-0 0.0))
         (set! (-> self num-attacks) (the-as uint 0))
         (dotimes (s3-0 (min 5 (-> gp-0 length)))
@@ -1322,7 +1387,15 @@
              (send-event (handle->process (-> self tentacles s3-0)) 'look-at s5-0 #f)
              )
             ((not (handle->process (-> self pillars s3-0)))
-             (let ((v1-27 (process-spawn prebot-eco-pillar s5-0 (-> gp-0 s3-0) :name "prebot-eco-pillar" :to self)))
+             (let ((v1-27
+                     (if (and (= v1-0 2)
+                              (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+                              (logtest? (-> self flags) (prebot-flag pf7)))
+                         (process-spawn prebot-shot-raised-pillar
+                           :init prebot-eco-pillar-init-by-other s5-0 (-> gp-0 s3-0)
+                           :name "prebot-eco-pillar" :to self)
+                         (process-spawn prebot-eco-pillar s5-0 (-> gp-0 s3-0)
+                           :name "prebot-eco-pillar" :to self))))
                (if v1-27
                    (set! (-> self pillars s3-0) (ppointer->handle v1-27))
                    )
@@ -1345,7 +1418,11 @@
             )
           (let ((v1-63 (handle->process (-> self pillars s3-0))))
             (when v1-63
-              (if (and (-> v1-63 next-state) (= (-> v1-63 next-state name) 'wait-to-cool))
+              (if (or (and (-> v1-63 next-state) (= (-> v1-63 next-state name) 'wait-to-cool))
+                      ;; Finish the authored tentacle sequence while the new
+                      ;; pillars remain lowered, ready for the shooting phase.
+                      (and (type? v1-63 prebot-shot-raised-pillar)
+                           (time-elapsed? (-> self state-time) (+ (* 240 s3-0) 1575))))
                   (+! (-> self num-attacks) 1)
                   )
               )
@@ -1359,7 +1436,7 @@
       (when (>= (-> self num-attacks) (the-as uint (min 5 (-> gp-0 length))))
         (dotimes (s5-1 (min 5 (-> gp-0 length)))
           (send-event (handle->process (-> self pillars s5-1)) 'cool-down)
-          (when (and (= v1-0 1)
+          (when (and (= v1-0 2)
                      (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
                      (logtest? (-> self flags) (prebot-flag pf7))
                      )
@@ -1555,14 +1632,21 @@
              )
            )
           (cond
-            ((and (= (-> self stage) 1)
+            ((prebot-hero3? self)
+             (if (logtest? (-> self flags) (prebot-flag pf7))
+                 ;; Pillar failure retries creatures -> pillars directly.
+                 (go-virtual activate-tentacles)
+                 (begin
+                   (logior! (-> self flags) (prebot-flag pf8))
+                   (go-virtual pre-slam))))
+            ((and (= (-> self stage) 2)
                   (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
                   (not (logtest? (-> self flags) (prebot-flag pf7)))
                   (not (logtest? (-> self flags) (prebot-flag pf8)))
                   )
-             ;; Hero Stage 1 order: slamdowns, laser pass-bys, Eco Creatures,
-             ;; then the one-pillar firing phase. Remove any old pillar so the
-             ;; custom cover pillar can use Jak's current position.
+             ;; Hero Stage 2 order: slamdowns, laser pass-bys, Eco Creatures,
+             ;; then the tentacle/pillar firing phase. Remove old pillars so
+             ;; each authored position starts with a fresh lowered cap.
              (dotimes (pillar-index 5)
                (let ((old-pillar (handle->process (-> self pillars pillar-index))))
                  (when old-pillar
@@ -1843,9 +1927,27 @@
                  )
                )
               (else
-                (if (< (vector-vector-distance-squared (-> self position target) (-> self position value)) (square 1024.0))
-                    (go-virtual launch-critters)
-                    )
+                (when (< (vector-vector-distance-squared (-> self position target) (-> self position value)) (square 1024.0))
+                  (cond
+                    ((prebot-hero3-damage-loop? self)
+                     (if (<= (-> self stage-hit-points) 1.0)
+                         (begin
+                           (logior! (-> self flags) (prebot-flag pf7))
+                           (logclear! (-> self flags) (prebot-flag pf8))
+                           ;; Reuse the native stow/deactivate path before
+                           ;; tentacles, avoiding a duplicate live gun actor.
+                           (ja-channel-push! 1 (seconds 0.2))
+                           (ja :group! prebot-gun-stow-again-ja :num! min)
+                           (go-virtual watch-critters))
+                         (begin
+                           (let ((gun (handle->process (-> self gun))))
+                             (when gun (deactivate gun)))
+                           (set! (-> self gun) (the-as handle #f))
+                           (setup-masks (-> self draw) 28 0)
+                           (ja-channel-push! 1 (seconds 0.2))
+                           (ja :group! prebot-idle-ja :num! min)
+                           (go-virtual pre-slam))))
+                    (else (go-virtual launch-critters))))
                 (ja :num! (loop!))
                 )
               )

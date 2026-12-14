@@ -7,6 +7,8 @@
 
 ;; DECOMP BEGINS
 
+(define-extern enemy-red1-burst-flinch (state enemy))
+
 (defmethod copy-enemy-info! ((this enemy-info) (arg0 enemy-info))
   (mem-copy! (&-> this type) (&-> arg0 type) 420)
   0
@@ -1739,7 +1741,23 @@
                     (set! (-> a1-17 param 3) (-> block param 3))
                     (set! (-> a1-17 param 4) (-> block param 4))
                     (set! (-> a1-17 param 5) (-> block param 5))
-                    (send-event-function this a1-17)
+                    ;; Nonlethal Red 1 opener: bypass Grunt's hit override,
+                    ;; which otherwise turns every hit into a launch/ragdoll.
+                    ;; Lethal hits continue through their original death path.
+                    (if (and (= (-> (the-as attack-info s2-1) mode) 'eco-red)
+                             (logtest? (attack-mask control) (-> (the-as attack-info s2-1) mask))
+                             (= (-> (the-as attack-info s2-1) control) -0.75)
+                             (logtest? (penetrate jak-red-shot) (-> this incoming penetrate-using))
+                             (> f0-1 0.0)
+                             (> (-> this hit-points) 0.0))
+                        (begin
+                          (play-damage-or-death-sound this 0)
+                          ;; Native nonlethal flinch keeps AI/movement and
+                          ;; vulnerability intact; do not call freeze-hit-begin.
+                          ((method-of-type enemy event-handler) this proc argc 'hit-flinch a1-17)
+                          (when (>= (-> this enemy-info hit-anim) 0)
+                            (go enemy-red1-burst-flinch)))
+                        (send-event-function this a1-17))
                     )
                   #t
                   )
@@ -2185,8 +2203,7 @@
       ;; Raspberries boost only direct Jak melee while their short timer is
       ;; active; gun projectiles always have a non-target attacker process.
       (if (and *target*
-               (not (time-elapsed? (-> *hero-fruit-shop-info* melee-time)
-                                   (seconds 1)))
+               (hero-fruit-effect-active? (-> *hero-fruit-shop-info* melee-time) (seconds 1))
                (logtest? (-> attack mask) (attack-mask attacker))
                (= (handle->process (-> attack attacker)) *target*)
                (not (using-gun? *target*)))
@@ -2241,6 +2258,15 @@
       ;; Only enemies with a knocked animation use the lethal gun-hit override.
       ;; Turrets use -1 and must keep their normal hit/death routing; forcing
       ;; them into knocked reads outside their art group's animation table.
+      ;; Red 1's finishing blast retains its full launch on surviving enemies.
+      ((and (= (-> (the-as attack-info (-> arg1 param 1)) mode) 'eco-red)
+            (logtest? (attack-mask control) (-> (the-as attack-info (-> arg1 param 1)) mask))
+            (or (= (-> (the-as attack-info (-> arg1 param 1)) control) -0.875)
+                (= (-> (the-as attack-info (-> arg1 param 1)) control) -1.125))
+            (logtest? (penetrate jak-red-shot) gp-0)
+            (or (>= (-> this enemy-info knocked-anim) 0)
+                (-> this enemy-info ragdoll-info)))
+       'hit-knocked)
       ((and (logtest? (penetrate jak-yellow-shot jak-red-shot jak-blue-shot jak-dark-shot) gp-0)
             (>= (-> this enemy-info knocked-anim) 0))
        (if (>= 0.0 (-> this hit-points))
@@ -2677,6 +2703,23 @@
           )
     )
 
+(defun enemy-red1-combo-knockback! ((this enemy) (velocity vector))
+  ;; Run AFTER virtual knocked-handler dispatch: species overrides may replace
+  ;; the base vector. Never apply twice through parent/child method calls.
+  (when (and (= (-> this incoming intensity) -1.125)
+             (logtest? (penetrate jak-red-shot) (-> this incoming penetrate-using)))
+    (let* ((horizontal (sqrtf (+ (square (-> velocity x)) (square (-> velocity z)))))
+           (vertical (fabs (-> velocity y)))
+           (outward (* 2.0 (fmax horizontal vertical)))
+           (upward (* 2.0 (fmin horizontal vertical))))
+      (set! (-> velocity y) 0.0)
+      (when (<= horizontal 0.001)
+        (get-knockback-dir! this velocity)
+        (set! (-> velocity y) 0.0))
+      (vector-normalize! velocity outward)
+      (set! (-> velocity y) upward)))
+  (none))
+
 (defmethod knocked-handler ((this enemy) (arg0 vector))
   "Called when this enemy is knocked."
   (local-vars (v0-22 number))
@@ -2737,7 +2780,14 @@
                  )
                )
              )
-           (vector-float*! arg0 arg0 (lerp (-> s5-0 knocked-red-vxz-lo) (-> s5-0 knocked-red-vxz-hi) f30-4))
+           (let ((vanilla-grunt-scatter?
+                   (and (= (-> this type symbol) 'grunt)
+                        (logtest? (penetrate jak-red-shot) (-> this incoming penetrate-using))
+                        (not (logtest? (-> *game-info* secrets) (game-secrets hero-mode))))))
+             (vector-float*! arg0 arg0
+                             (if vanilla-grunt-scatter?
+                                 (lerp (meters 6) (meters 48) f30-4)
+                                 (lerp (-> s5-0 knocked-red-vxz-lo) (-> s5-0 knocked-red-vxz-hi) f30-4))))
            (set! (-> arg0 y) (lerp (-> s5-0 knocked-red-vy-lo) (-> s5-0 knocked-red-vy-hi) f30-4))
            )
          (when (logtest? (penetrate jak-red-shockwave) (-> this incoming penetrate-using))

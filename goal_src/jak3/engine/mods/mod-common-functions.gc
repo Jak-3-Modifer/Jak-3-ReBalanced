@@ -403,6 +403,7 @@ if the result of rand-vu-int-range is 1, then DANCE! if it is not 1, then Don't 
               'register-custom-orb
               (process->handle proc)
               *spawn-skill-meters-index*
+              vec
               )
             (+! *spawn-skill-meters-index* 1)
             (send-event proc 'get-notify *spawn-skill-meters-owner*)

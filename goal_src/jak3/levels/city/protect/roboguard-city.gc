@@ -2486,7 +2486,7 @@
     (set! (-> this root backup-collide-as) (-> boss-collide prim-core collide-as))
     (set! (-> this root backup-collide-with) (-> boss-collide prim-core collide-with))
     )
-  (set! (-> this hit-points) 400.0)
+  (set! (-> this hit-points) 250.0)
   (set-time! (-> this last-attack-time))
   (set-time! *protect-terry-last-shock-time*)
   (set-time! *protect-terry-last-radius-pulse*)

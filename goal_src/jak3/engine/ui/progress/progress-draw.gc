@@ -4147,10 +4147,9 @@
 
 (defmethod secret-item-option-method-12 ((this secret-item-option))
   (cond
-    ;; Jak Off is a free repeatable action, not a purchased or persistent
-    ;; toggle.  Report it as owned-but-off so confirm executes it immediately.
+    ;; The Jak toggle reflects the current player rather than a saved bit.
     ((= (-> this secret) (game-secrets gs21))
-     2
+     (if (and *target* (not (focus-test? *target* dead))) 1 2)
      )
     ;; The V-Scorpion jump secret is available exclusively in Hero Mode.
     ((and (or (= (-> this name) (text-id text-0072))

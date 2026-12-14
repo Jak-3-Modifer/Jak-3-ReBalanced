@@ -6663,7 +6663,9 @@
                     :want-sound (new 'static 'array symbol 3 'mine4 'mine5 'mine6)
                     )
                   )
-                :callback-list '((23 . init-mood-minea))
+                :callback-list '((23 . init-mood-minea)
+                  (35 . minea-camera-oval-activate)
+                  (36 . minea-camera-oval-deactivate))
                 :borrow #f
                 :bottom-height (meters -150)
                 :fog-height (meters 80)
@@ -9810,7 +9812,8 @@
                        :want-sound (new 'static 'array symbol 3 'wascity1 'wascity2 'wascity3)
                        )
                      )
-                   :callback-list '((36 . hero-burning-bush-trader-price-deactivate))
+                   :callback-list '((34 . hero-fruit-shop-level-logout)
+                                    (36 . hero-burning-bush-trader-price-deactivate))
                    :borrow #f
                    :bottom-height (meters -150)
                    :fog-height (meters 80)
@@ -18066,8 +18069,8 @@
                 :borrow #f
                 :bottom-height (meters 30)
                 :fog-height (meters 80)
-                :fog-mult 10.0
-                :mood-range (new 'static 'mood-range :min-cloud 0.2 :max-cloud 0.4 :min-fog 0.5 :max-fog 0.5)
+                :fog-mult 4.0
+                :mood-range (new 'static 'mood-range :min-cloud 0.9 :max-cloud 1.0 :min-fog 0.5 :max-fog 0.5)
                 )
         )
 
@@ -18099,8 +18102,8 @@
                 :borrow #f
                 :bottom-height (meters -10000)
                 :fog-height (meters 80)
-                :fog-mult 10.0
-                :mood-range (new 'static 'mood-range :min-cloud 0.2 :max-cloud 0.4 :min-fog 0.5 :max-fog 0.5)
+                :fog-mult 4.0
+                :mood-range (new 'static 'mood-range :min-cloud 0.9 :max-cloud 1.0 :min-fog 0.5 :max-fog 0.5)
                 )
         )
 

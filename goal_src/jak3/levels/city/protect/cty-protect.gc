@@ -12,8 +12,8 @@
 (define *protect-spawning-terry?* #f)
 
 ;; Direct health values for the fixed-layout Protect HQ boss HUD.
-(define *protect-terry-hud-hit-points-max* 400.0)
-(define *protect-terry-hud-hit-points* 400.0)
+(define *protect-terry-hud-hit-points-max* 250.0)
+(define *protect-terry-hud-hit-points* 250.0)
 
 (deftype hud-protect-terry-health (hud)
   ()
@@ -53,8 +53,8 @@
         (add-process *gui-control* this (gui-channel hud-upper-center) (gui-action play) (-> this name) 81920.0 0)
         )
   (logior! (-> this flags) (hud-flags show))
-  (set! *protect-terry-hud-hit-points-max* 400.0)
-  (set! *protect-terry-hud-hit-points* 400.0)
+  (set! *protect-terry-hud-hit-points-max* 250.0)
+  (set! *protect-terry-hud-hit-points* 250.0)
   (alloc-string-if-needed this 0)
   (set! (-> this strings 0 color) (font-color default))
   (set! (-> this strings 0 pos x) 256)

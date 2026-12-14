@@ -515,9 +515,6 @@
 
 (defmethod deactivate ((this progress))
   "Make a process dead, clean it up, remove it from the active pool, and return to dead pool."
-  ;; Start a consumed food's timed effect only after the pause screen has
-  ;; finished closing, so one-second effects are not spent during transition.
-  (hero-fruit-apply-pending!)
   (set! (-> *progress-work* hero-mode-save) #f)
   (remove-setting-by-arg0 *setting-control* 'extra-bank)
   (disable-drawing *bigmap*)
@@ -3316,9 +3313,6 @@
                (set! (-> *game-info* skill) (- (-> *game-info* skill) (the float (-> s3-0 cost))))
                (sound-play "upgrade-buy")
                (set! (-> this buy-menu) #f)
-               (when (= (-> s3-0 secret) (game-secrets gs21))
-                 (progress-jak-off! arg0)
-                 )
                (cond
                  ((= (-> s3-0 secret) (game-secrets hero-mode))
                   (set-next-state arg0 'select-save-hero 0)
@@ -3431,6 +3425,10 @@
                   )
                  ((or (= v1-112 1) (= v1-112 2))
                   (cond
+                    ((= (-> s3-0 secret) (game-secrets gs21))
+                     (when (and (= v1-112 1) (not (focus-test? *target* teleporting)))
+                       (sound-play "generic-beep")
+                       (progress-jak-off! arg0)))
                     ((logtest? (-> s3-0 flags) (secret-item-option-flags sf1))
                      (cond
                        ((hero-costume-option? (-> s3-0 name))
@@ -3454,9 +3452,6 @@
                                 (logtest? (-> *game-info* secrets) (game-secrets gs63)))
                        (set-hero-gun-laser-color-index! 0))
                      (sound-play "generic-beep")
-                     (when (= (-> s3-0 secret) (game-secrets gs21))
-                       (progress-jak-off! arg0)
-                       )
                      ;; The Jak 2 model is selected while the player target is
                      ;; created, so reload the current mission after this toggle.
                      (when (= (-> s3-0 secret) (game-secrets jak-is-jak2))
@@ -4013,8 +4008,7 @@
          (let ((before (-> *hero-fruit-shop-info* owned *hero-food-inventory-selection*)))
            (hero-fruit-consume! *hero-food-inventory-selection*)
            (when (< (-> *hero-fruit-shop-info* owned *hero-food-inventory-selection*) before)
-             (hero-food-normalize-selection!)
-             (set-next-state arg0 'go-away 0))))))
+             (hero-food-normalize-selection!))))))
     (let ((f28-0 0.0))
       (let ((f0-3 (-> this target-index)))
         (set! (-> this target-index) (- f0-3 (* (the float (the int (/ f0-3 f30-0))) f30-0)))

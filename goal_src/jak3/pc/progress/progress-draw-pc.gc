@@ -305,7 +305,7 @@
             (set-flags! arg1 (font-flags kerning right large))
             (set! (-> arg1 origin x) (+ -10.0 (adjust-x-if-needed (-> s3-0 z))))
             )
-          (string-format "~D/600 ~S" (the int (-> *game-info* skill-total)) (lookup-text! *common-text* (text-id progress-secrets-orbs-collected) #f))
+          (string-format "~D/850 ~S" (the int (-> *game-info* skill-total)) (lookup-text! *common-text* (text-id progress-secrets-orbs-collected) #f))
           (print-game-text *temp-string* arg1 #f 44 (bucket-id hud-draw-hud-alpha))
           (progress-method-34 arg0)
           )

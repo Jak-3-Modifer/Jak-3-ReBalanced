@@ -130,7 +130,11 @@
     "pre-artifact-c-ag",
     "pre-artifact-d-ag",
     "flut-saddle-ag",
-    "interceptor-ag"
+    "interceptor-ag",
+    // Display-only chess pieces; their gameplay actors are not loaded.
+    "dp-bipedal-ag",
+    "neo-wasp-b-ag",
+    "spydroid-ag"
   ],
   // turn this on if you want extracted levels to be saved out as .glb files in decompiler_out/<game>/levels
   "rip_levels": false,

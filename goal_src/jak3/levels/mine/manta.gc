@@ -1061,6 +1061,7 @@
     (set! (-> self hit-ground-count) (the-as uint 0))
     (set! (-> self knocked-force-mult) 1.0)
     (knocked-handler self (-> self knocked-force))
+    (enemy-red1-combo-knockback! self (-> self knocked-force))
     )
   :exit (behavior ()
     (let ((t9-0 (-> (method-of-type nav-enemy knocked) exit)))

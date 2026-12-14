@@ -8,7 +8,7 @@
 (define-extern *impact-blur* curve2d-piecewise)
 (define-extern *shockwave-blur-red-2* curve2d-piecewise)
 (declare-type gun-red-shot process-drawable)
-(define-extern gun-red-shot-init-by-other (function vector vector object :behavior gun-red-shot))
+(define-extern gun-red-shot-init-by-other (function vector vector symbol object :behavior gun-red-shot))
 
 ;; DECOMP BEGINS
 
@@ -21,10 +21,44 @@
          ,@(apply process-init-spec specs)
          (new 'static 'sp-field-init-spec :field (sp-field-id spt-end))))))
 
+;; Private Red 1 range streaks: draw-beam clamps each to the probe's hit point.
+;; Keep shared RPG particles and the real collision/damage code unchanged.
+(define-darkjak-scatter-particle *scatter-range-streak*
+  ((:texture (gun-enemy-muzzleflash level-default-sprite))
+   (:birth-func 'birth-func-set-quat)
+   (:num 1.0) (:scale-x (meters 0.12)) (:scale-y (meters 25))
+   (:r 128.0) (:g 128.0) (:b 0.0) (:a 96.0)
+   (:fade-a -12.0) (:timer (seconds 0.133))
+   (:flags (sp-cpuinfo-flag-2 sp-cpuinfo-flag-14 left-multiply-quat))))
+
+(define-darkjak-scatter-particle *lightjak-scatter-range-streak*
+  ((:texture (hotdot level-default-sprite))
+   (:birth-func 'birth-func-set-quat)
+   (:num 1.0) (:scale-x (meters 0.12)) (:scale-y (meters 25))
+   (:r 248.0) (:g 209.0) (:b 205.0) (:a 96.0)
+   (:fade-a -12.0) (:timer (seconds 0.133))
+   (:flags (sp-cpuinfo-flag-2 sp-cpuinfo-flag-14 left-multiply-quat))))
+
+(define-darkjak-scatter-particle *darkjak-scatter-range-streak*
+  ((:texture (gun-enemy-muzzleflash level-default-sprite))
+   (:birth-func 'birth-func-set-quat)
+   (:num 1.0) (:scale-x (meters 0.12)) (:scale-y (meters 25))
+   (:r 151.0) (:g 30.0) (:b 88.0) (:a 96.0)
+   (:fade-a -12.0) (:timer (seconds 0.133))
+   (:flags (sp-cpuinfo-flag-2 sp-cpuinfo-flag-14 left-multiply-quat))))
+
+(define-darkjak-scatter-particle *scatter-muzzle-flash*
+  ((:texture (gun-enemy-muzzleflash level-default-sprite))
+   (:birth-func 'birth-func-set-quat)
+   (:num 1.0) (:scale-x (meters 1.5)) (:scale-y (meters 1.5))
+   (:r 128.0) (:g 128.0) (:b 0.0) (:a 128.0)
+   (:fade-a -2.56) (:timer (seconds 0.167))
+   (:flags (sp-cpuinfo-flag-2 sp-cpuinfo-flag-14 left-multiply-quat))))
+
 (define-darkjak-scatter-particle *darkjak-scatter-flash*
   ((:texture (gun-enemy-muzzleflash level-default-sprite))
    (:birth-func 'birth-func-set-quat)
-   (:num 1.0) (:scale-x (meters 8)) (:scale-y (meters 8))
+   (:num 1.0) (:scale-x (meters 1.5)) (:scale-y (meters 1.5))
    (:r 151.0) (:g 30.0) (:b 88.0) (:a 128.0)
    (:fade-a -2.56) (:timer (seconds 0.167))
    (:flags (sp-cpuinfo-flag-2 sp-cpuinfo-flag-14 left-multiply-quat))))
@@ -55,7 +89,7 @@
 (define-darkjak-scatter-particle *lightjak-scatter-flash*
   ((:texture (hotdot level-default-sprite))
    (:birth-func 'birth-func-set-quat)
-   (:num 1.0) (:scale-x (meters 8)) (:scale-y (meters 8))
+   (:num 1.0) (:scale-x (meters 1.5)) (:scale-y (meters 1.5))
    (:r 248.0) (:g 209.0) (:b 205.0) (:a 128.0)
    (:fade-a -2.56) (:timer (seconds 0.167))
    (:flags (sp-cpuinfo-flag-2 sp-cpuinfo-flag-14 left-multiply-quat))))
@@ -109,6 +143,10 @@
    (probe-mask   uint32)
    (actor-count  int32)
    (attack-id    uint32)
+   (hero-shot? symbol)
+   (melee-combo? symbol)
+   (hit-count int32)
+   (hit-handles handle 64)
    (start-pos    vector                :inline)
    (start-dir    vector                :inline)
    (start-rot    vector                :inline)
@@ -1968,57 +2006,54 @@
         )
       )
     (launch-particles (-> *part-id-table* 216) (-> gp-0 fire-point))
-    (let ((s5-3 (vector+*! (new 'stack-no-clear 'vector) (-> gp-0 fire-point) (-> gp-0 fire-dir-out) 24576.0)))
-      (set! (-> s5-3 w) 24576.0)
-      (when (and (sphere-in-view-frustum? (the-as sphere s5-3))
-                 (< 24576.0 (vector-vector-distance s5-3 (math-camera-pos)))
-                 )
-        (let ((s5-4
-                (process-spawn
-                  manipy
-                  :init manipy-init
-                  (-> gp-0 fire-point)
-                  (-> self entity)
-                  (art-group-get-by-name *level* "skel-gun-red-cone" (the-as (pointer level) #f))
-                  #f
-                  0
-                  :name "manipy"
-                  :to self
-                  :stack-size #x20000
+    (unless (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+      (let ((s5-3 (vector+*! (new 'stack-no-clear 'vector) (-> gp-0 fire-point) (-> gp-0 fire-dir-out) 24576.0)))
+        (set! (-> s5-3 w) 24576.0)
+        (when (and (sphere-in-view-frustum? (the-as sphere s5-3))
+                   (< 24576.0 (vector-vector-distance s5-3 (math-camera-pos)))
+                   )
+          (let ((s5-4
+                  (process-spawn
+                    manipy
+                    :init manipy-init
+                    (-> gp-0 fire-point)
+                    (-> self entity)
+                    (art-group-get-by-name *level* "skel-gun-red-cone" (the-as (pointer level) #f))
+                    #f
+                    0
+                    :name "manipy"
+                    :to self
+                    :stack-size #x20000
+                    )
                   )
                 )
-              )
-          (when s5-4
-            (when (focus-test? self light)
-              (set-vector! (-> (the-as manipy (-> s5-4 0)) draw color-mult)
-                           0.972549 0.81960785 0.8039216 1.0))
-            (when (focus-test? self dark)
-              (set-vector! (-> (the-as manipy (-> s5-4 0)) draw color-mult)
-                           0.5921569 0.11764706 0.34509805 1.0))
-            (send-event (ppointer->process s5-4) 'anim-mode 'play1)
-            (send-event (ppointer->process s5-4) 'anim "idle")
-            (forward-up->quaternion (-> (the-as manipy (-> s5-4 0)) root quat) (-> gp-0 fire-dir-out) *up-vector*)
-            (let ((f30-1
-                    (vector-dot
-                      (-> gp-0 fire-dir-out)
-                      (vector-! (new 'stack-no-clear 'vector) (-> gp-0 fire-point) (math-camera-pos))
+            (when s5-4
+              (send-event (ppointer->process s5-4) 'anim-mode 'play1)
+              (send-event (ppointer->process s5-4) 'anim "idle")
+              (forward-up->quaternion (-> (the-as manipy (-> s5-4 0)) root quat) (-> gp-0 fire-dir-out) *up-vector*)
+              (let ((f30-1
+                      (vector-dot
+                        (-> gp-0 fire-dir-out)
+                        (vector-! (new 'stack-no-clear 'vector) (-> gp-0 fire-point) (math-camera-pos))
+                        )
                       )
+                    (f0-5 (vector-vector-xz-distance (-> gp-0 fire-point) (math-camera-pos)))
                     )
-                  (f0-5 (vector-vector-xz-distance (-> gp-0 fire-point) (math-camera-pos)))
+                (when (and (< f30-1 0.0) (< f0-5 32768.0))
+                  (set! (-> (the-as manipy (-> s5-4 0)) root scale z) (lerp-scale 0.2 1.0 (fabs f0-5) 20480.0 32768.0))
+                  (set! (-> (the-as manipy (-> s5-4 0)) root scale x) (-> (the-as manipy (-> s5-4 0)) root scale z))
                   )
-              (when (and (< f30-1 0.0) (< f0-5 32768.0))
-                (set! (-> (the-as manipy (-> s5-4 0)) root scale z) (lerp-scale 0.2 1.0 (fabs f0-5) 20480.0 32768.0))
-                (set! (-> (the-as manipy (-> s5-4 0)) root scale x) (-> (the-as manipy (-> s5-4 0)) root scale z))
                 )
               )
             )
           )
-        )
-      )
+        ))
     (process-spawn
       gun-red-shot
       (-> gp-0 fire-point)
       (-> gp-0 fire-dir-out)
+      (case (-> gp-0 combo-window-state)
+        (('target-attack 'target-running-attack 'target-attack-air) #t) (else #f))
       :name "gun-red-shot"
       :to (ppointer->process (-> gp-0 gun))
       )
@@ -2055,13 +2090,22 @@
     )
   )
 
+(defun gun-red-shot-new-target?! ((this gun-red-shot) (actor process))
+  (let ((handle (process->handle actor)))
+    (dotimes (i (-> this hit-count))
+      (when (= (-> this hit-handles i) handle) (return #f)))
+    (when (>= (-> this hit-count) 64) (return #f))
+    (set! (-> this hit-handles (-> this hit-count)) handle)
+    (inc! (-> this hit-count)))
+  #t)
+
 ;; WARN: Return type mismatch object vs none.
-(defmethod send-attack! ((this gun-red-shot) (arg0 process-drawable) (arg1 touching-shapes-entry))
+(defun gun-red-shot-vanilla-send-attack! ((this gun-red-shot) (arg0 process-drawable) (arg1 touching-shapes-entry))
   (let ((v1-0 (as-type arg0 process-drawable)))
     (when v1-0
       (let* ((s5-2 (vector-! (new 'stack-no-clear 'vector) (-> v1-0 root trans) (-> this start-pos)))
-             (f30-0 (* (if (< (vector-length s5-2) (meters 8))
-                           6.0
+             (f30-0 (* (if (< (vector-length s5-2) 24576.0)
+                           3.0
                            2.0
                            )
                        (if (logtest? (game-feature feature22) (-> *game-info* features))
@@ -2100,7 +2144,7 @@
           'attack
           arg1
           (static-attack-info :mask (vehicle-impulse-factor) ((id (-> this attack-id))
-                                                              (damage (target-darkjak-gun-damage f30-0))
+                                                              (damage f30-0)
                                                               (vehicle-damage-factor 1.0)
                                                               (vehicle-impulse-factor 1.0)
                                                               (mode 'eco-red)
@@ -2115,6 +2159,74 @@
   (none)
   )
 
+(defmethod send-attack! ((this gun-red-shot) (arg0 process-drawable) (arg1 touching-shapes-entry))
+  (unless (-> this hero-shot?)
+    (gun-red-shot-vanilla-send-attack! this arg0 arg1)
+    (return 0))
+  (when (gun-red-shot-new-target?! this arg0)
+  (let ((v1-0 (as-type arg0 process-drawable)))
+    (when v1-0
+      (let* ((s5-2 (vector-! (new 'stack-no-clear 'vector) (-> v1-0 root trans) (-> this start-pos)))
+             ;; Reverse falloff: 3.5 through 14m, interpolate to 4.5 at 15m,
+             ;; then hold through the 25m reach.
+             (f30-0 (* (lerp-scale 3.5 4.5 (vector-length s5-2) (meters 14) (meters 15))
+                       (if (logtest? (game-feature feature22) (-> *game-info* features))
+                           2.0
+                           1.0
+                           )
+                       )
+                    )
+             )
+        (if (and (logtest? (process-mask guard) (-> arg0 mask))
+                 (not (-> *setting-control* user-current gun-target-guards?))
+                 )
+            (set! f30-0 0.0)
+            )
+        (let ((s2-0 (new 'stack-no-clear 'vector)))
+          (rot-zxy-from-vector! s2-0 s5-2)
+          (let ((f28-0 (deg- (-> s2-0 x) (-> this start-rot x)))
+                (f0-6 (deg- (-> s2-0 y) (-> this start-rot y)))
+                )
+            (when (or (< (degrees 5) (fabs f28-0)) (< (degrees 15) (fabs f0-6)))
+              (let ((f1-5 (fmax (degrees -5) (fmin (degrees 5) f28-0)))
+                    (f0-8 (fmax (degrees -15) (fmin (degrees 15) f0-6)))
+                    )
+                (set! (-> s2-0 x) (+ (-> this start-rot x) f1-5))
+                (set! (-> s2-0 y) (+ (-> this start-rot y) f0-8))
+                )
+              (set-vector! s5-2 0.0 0.0 1.0 1.0)
+              (vector-rotate-around-x! s5-2 s5-2 (-> s2-0 x))
+              (vector-rotate-around-y! s5-2 s5-2 (-> s2-0 y))
+              )
+            )
+          )
+        (+! (-> *game-info* shots-hit 1) 1.0)
+        (send-event
+          arg0
+          'attack
+          arg1
+          (static-attack-info :mask (vehicle-impulse-factor) ((id (-> this attack-id))
+                                                              (damage (target-darkjak-gun-damage f30-0))
+                                                              (vehicle-damage-factor 1.0)
+                                                              (vehicle-impulse-factor 1.0)
+                                                              (mode 'eco-red)
+                                                              ;; Private Red 1 markers; preserve native eco-red classification.
+                                                              (control (if (-> this melee-combo?) -1.125 -0.875))
+                                                              ;; Normal shot: native knock. Melee combo: double the
+                                                              ;; completed knock vector in enemy.knocked-handler.
+                                                              (knock (knocked-type red-shot))
+                                                              (attacker-velocity s5-2)
+                                                              (attacker (process->handle *target*))
+                                                              )
+                              )
+          )
+        )
+      )
+    )
+  )
+  (none)
+  )
+
 (defmethod stub ((this gun-red-shot))
   0
   (none)
@@ -2122,7 +2234,7 @@
 
 (defmethod init-probes! ((this gun-red-shot) (arg0 collide-shape))
   (let ((s5-0 (-> this probe-count)))
-    (when (< s5-0 19)
+    (when (< s5-0 (if (-> this hero-shot?) 9 19))
       (let ((a0-2 (as-type (-> arg0 process) process-focusable))
             (s4-1 (new 'stack-no-clear 'vector))
             )
@@ -2136,10 +2248,12 @@
           (rot-zxy-from-vector! s3-2 s4-1)
           (let ((f30-0 (deg- (-> s3-2 x) (-> this start-rot x)))
                 (f0-4 (deg- (-> s3-2 y) (-> this start-rot y)))
+                (pitch-limit (if (-> this hero-shot?) (degrees 5) 2730.6667))
+                (yaw-limit (if (-> this hero-shot?) (degrees 15) 8192.0))
                 )
-            (when (or (< 2730.6667 (fabs f30-0)) (< 8192.0 (fabs f0-4)))
-              (let ((f1-3 (fmax -2730.6667 (fmin 2730.6667 f30-0)))
-                    (f0-6 (fmax -8192.0 (fmin 8192.0 f0-4)))
+            (when (or (< pitch-limit (fabs f30-0)) (< yaw-limit (fabs f0-4)))
+              (let ((f1-3 (fmax (- pitch-limit) (fmin pitch-limit f30-0)))
+                    (f0-6 (fmax (- yaw-limit) (fmin yaw-limit f0-4)))
                     )
                 (set! (-> s3-2 x) (+ (-> this start-rot x) f1-3))
                 (set! (-> s3-2 y) (+ (-> this start-rot y) f0-6))
@@ -2166,9 +2280,9 @@
          )
     (let ((s5-0 (new 'stack-no-clear 'vector)))
       (vector-copy! s5-0 (-> this start-dir))
-      (vector-float*! s5-0 s5-0 43417.6)
+      (vector-float*! s5-0 s5-0 (if (-> this hero-shot?) (meters 12.5) 43417.6))
       (vector+! s5-0 s5-0 (-> this start-pos))
-      (set! (-> s5-0 w) 43827.2)
+      (set! (-> s5-0 w) (if (-> this hero-shot?) (meters 14.5) 43827.2))
       (let ((s4-0 (-> this root root-prim prim-core collide-with)))
         (set! *actor-list-length* 0)
         (if (logtest? s4-0 (collide-spec hit-by-others-list))
@@ -2265,10 +2379,13 @@
 
 (defmethod setup-probes ((this gun-red-shot))
   (find-targets this)
-  (let ((s5-0 (-> this probe-count)))
-    (while (< s5-0 19)
-      (let ((f28-0 (rand-vu-float-range -2730.6667 2730.6667))
-            (f30-0 (rand-vu-float-range -8192.0 8192.0))
+  (let ((s5-0 (-> this probe-count))
+        (probe-limit (if (-> this hero-shot?) 9 19))
+        (pitch-limit (if (-> this hero-shot?) (degrees 5) 2730.6667))
+        (yaw-limit (if (-> this hero-shot?) (degrees 15) 8192.0)))
+    (while (< s5-0 probe-limit)
+      (let ((f28-0 (rand-vu-float-range (- pitch-limit) pitch-limit))
+            (f30-0 (rand-vu-float-range (- yaw-limit) yaw-limit))
             (s4-0 (-> this probe-dir s5-0))
             )
         (set-vector! s4-0 0.0 0.0 1.0 1.0)
@@ -2284,7 +2401,7 @@
   )
 
 ;; WARN: Return type mismatch sound-id vs none.
-(defmethod do-collision ((this gun-red-shot) (arg0 vector))
+(defun gun-red-shot-vanilla-do-collision ((this gun-red-shot) (arg0 vector))
   (local-vars (at-0 int))
   (with-pp
     (rlet ((vf0 :class vf)
@@ -2329,6 +2446,79 @@
       )
     )
   )
+
+(defmethod do-collision ((this gun-red-shot) (direction vector))
+  (unless (-> this hero-shot?)
+    (gun-red-shot-vanilla-do-collision this direction)
+    (return 0))
+  ;; Native swept-sphere queries, continuing past enemies only. Refill for each
+  ;; segment so attack callbacks may safely use the shared collision cache.
+  (let ((query (new 'stack-no-clear 'collide-query))
+        (end (new 'stack 'vector))
+        (cursor (new 'stack 'vector))
+        (ignored (process->handle (ppointer->process (-> this parent))))
+        (done? #f) (blocked? #f) (steps 0))
+    (vector+float*! end (-> this start-pos) direction (meters 25))
+    (vector-copy! cursor (-> this start-pos))
+    (while (and (not done?) (< steps 32))
+      (inc! steps)
+      (set! (-> query radius) (-> this root root-prim local-sphere w))
+      (set! (-> query collide-with) (-> this root root-prim prim-core collide-with))
+      (set! (-> query ignore-process0) this)
+      (set! (-> query ignore-process1) (handle->process ignored))
+      (set! (-> query ignore-pat)
+        (new 'static 'pat-surface :noentity #x1 :nojak #x1 :probe #x1 :noendlessfall #x1 :board #x1))
+      (set! (-> query action-mask) (collide-action solid))
+      (set! (-> query best-other-tri collide-ptr) #f)
+      (vector-copy! (-> query start-pos) cursor)
+      (vector-! (-> query move-dist) end cursor)
+      (let ((fraction (fill-and-probe-using-line-sphere *collide-cache* query)))
+        (cond
+          ((< fraction 0.0) (vector-copy! cursor end) (set! done? #t))
+          (else
+            (vector+float*! cursor cursor (-> query move-dist) fraction)
+            (let* ((hit (-> query best-other-tri collide-ptr))
+                   (prim (if (and hit (nonzero? hit)) (as-type hit collide-shape-prim)))
+                   (actor (if prim (as-type (-> prim cshape process) process-drawable)))
+                   (enemy? (and actor (nonzero? actor)
+                                (logtest? (-> actor mask) (process-mask enemy)))))
+              ;; A foreground shield must still block even if owned by an enemy.
+              (set! done? (if (or (not enemy?)
+                (and prim (logtest? (-> prim prim-core collide-as) (collide-spec shield)))) #t #f))
+              (when (and actor (nonzero? actor))
+                ;; Preserve native contact information for armor/boss hit tests.
+                (let ((contact (new 'stack-no-clear 'touching-shapes-entry))
+                      (pair (new 'stack-no-clear 'touching-prims-entry)))
+                  (set! (-> contact cshape1) (-> this root))
+                  (set! (-> contact cshape2) (-> prim cshape))
+                  (set! (-> contact handle1) (process->handle this))
+                  (set! (-> contact handle2) (process->handle actor))
+                  (set! (-> contact resolve-u) 0)
+                  (set! (-> contact head) pair)
+                  (set! (-> pair next) #f) (set! (-> pair prev) #f)
+                  (set! (-> pair allocated?) #t) (set! (-> pair u) fraction)
+                  (set! (-> pair prim1 cprim) (-> this root root-prim))
+                  (set! (-> pair prim1 has-tri?) #f)
+                  (set! (-> pair prim2 cprim) prim)
+                  (set! (-> pair prim2 has-tri?) #t)
+                  (mem-copy! (the-as pointer (-> pair prim2 tri))
+                             (the-as pointer (-> query best-other-tri)) 88)
+                  (set! ignored (process->handle actor))
+                  (send-attack! this actor contact)))
+              (when done? (set! blocked? #t))
+              (when (not done?)
+                (vector+float*! cursor cursor direction (meters 0.01))
+                (when (<= (vector-dot (vector-! (new 'stack 'vector) end cursor) direction) 0.0)
+                  (set! done? #t))))))))
+    (vector-copy! (-> this root trans) cursor)
+    (let ((streak (vector-! (new 'stack 'vector) cursor (-> this start-pos))))
+      (when (> (vector-length streak) (meters 0.05))
+        (draw-beam (cond
+          ((and *target* (focus-test? *target* light)) *lightjak-scatter-range-streak*)
+          ((and *target* (focus-test? *target* dark)) *darkjak-scatter-range-streak*)
+          (else *scatter-range-streak*)) (-> this start-pos) streak #t)))
+    (when blocked? (sound-play "red-shot-hit")))
+  (none))
 
 (defmethod check-blocked? ((this gun-red-shot))
   (let ((v1-0 (-> this root))
@@ -2399,8 +2589,8 @@
   :code (behavior ()
     (let ((gp-0 0))
       (countdown (s5-0 3)
-        (countdown (s4-0 7)
-          (when (< gp-0 19)
+        (countdown (s4-0 (if (-> self hero-shot?) 3 7))
+          (when (< gp-0 (if (-> self hero-shot?) (-> self probe-count) 19))
             (do-collision self (-> self probe-dir gp-0))
             (+! gp-0 1)
             )
@@ -2411,7 +2601,10 @@
     )
   )
 
-(defbehavior gun-red-shot-init-by-other gun-red-shot ((arg0 vector) (arg1 vector))
+(defbehavior gun-red-shot-init-by-other gun-red-shot ((arg0 vector) (arg1 vector) (combo? symbol))
+  (set! (-> self hero-shot?) (logtest? (-> *game-info* secrets) (game-secrets hero-mode)))
+  (set! (-> self melee-combo?) combo?)
+  (set! (-> self hit-count) 0)
   (vector-copy! (-> self start-pos) arg0)
   (vector-copy! (-> self start-dir) arg1)
   (rot-zxy-from-vector! (-> self start-rot) arg1)
@@ -2460,11 +2653,11 @@
   (logclear! (-> self mask) (process-mask enemy))
   (setup-probes self)
   (cpad-set-buzz! (-> *cpad-list* cpads 0) 1 204 (seconds 0.1))
-  (if (and *target* (focus-test? *target* light))
+  (if (and (-> self hero-shot?) *target* (focus-test? *target* light))
       (begin
         (launch-particles *lightjak-scatter-glow-1* (-> self start-pos))
         (launch-particles *lightjak-scatter-glow-2* (-> self start-pos)))
-  (if (and *target* (focus-test? *target* dark))
+  (if (and (-> self hero-shot?) *target* (focus-test? *target* dark))
       (begin
         (launch-particles *darkjak-scatter-glow-1* (-> self start-pos))
         (launch-particles *darkjak-scatter-glow-2* (-> self start-pos)))
@@ -2484,17 +2677,17 @@
     )
     )
     )
-  (draw-beam (if (and *target* (focus-test? *target* light))
+  (draw-beam (if (and (-> self hero-shot?) *target* (focus-test? *target* light))
                 *lightjak-scatter-flash*
-                (if (and *target* (focus-test? *target* dark))
+                (if (and (-> self hero-shot?) *target* (focus-test? *target* dark))
                 *darkjak-scatter-flash*
-                (-> *part-id-table* 213)))
+                (if (-> self hero-shot?) *scatter-muzzle-flash* (-> *part-id-table* 213))))
              (-> self start-pos) (-> self start-dir) #f)
   (sound-play "red-shot-fire")
   ;; og:preserve-this trigger effects
   (when (and (pc-get-trigger-effects-enabled?) (-> *pc-settings* controller-swap-r1-r2?))
     (pc-send-trigger-rumble! 0 32767 100))
-  (vector-float*! (-> self root transv) (-> self start-dir) 61440.0)
+  (vector-float*! (-> self root transv) (-> self start-dir) (if (-> self hero-shot?) (meters 25) 61440.0))
   (if (check-blocked? self)
       (go-virtual blocked)
       (go-virtual idle)

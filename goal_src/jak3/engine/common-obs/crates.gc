@@ -1265,6 +1265,11 @@
     (set! (-> self fact pickup-type) (-> arg3 pickup-type))
     (set! (-> self fact pickup-amount) (-> arg3 pickup-spawn-amount))
     (set! (-> self fact options) (-> arg3 options))
+    ;; An explicit grouped reward must carry its group size as well as its
+    ;; options. Otherwise dont-override-fact preserves an uninitialized zero,
+    ;; and the Eco birth loop never consumes the remaining reward count.
+    (when (logtest? (-> arg3 options) (actor-option dont-override-fact))
+      (set! (-> self fact pickup-spawn-amount) (-> arg3 pickup-spawn-amount)))
     )
   (arena-2-pickup-debug! 'crate-spawn self (-> self fact pickup-type)
                         (-> self fact pickup-amount) 0 0)
@@ -1380,6 +1385,17 @@
        )
       )
     )
+  ;; Hero Mode Mine B supplies: forty rounds through normal ten-round drops.
+  (when (and arg0 (= (-> arg0 extra level name) 'mineb)
+             (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+             (= arg0 (entity-by-name "crate-1000")))
+    (set! (-> this fact pickup-type) (pickup-type ammo-blue))
+    (set! (-> this fact pickup-amount)
+          (if (logtest? (-> arg0 extra perm status) (entity-perm-status subtask-complete))
+              0.0
+              (fmax 0.0 (- 40.0 (the float (-> arg0 extra perm user-int8 1))))))
+    (set! (-> this fact pickup-spawn-amount) 10.0)
+    (logclear! (-> this fact options) (actor-option dont-override-fact)))
   ;; Tower crates roll independently of crates in the rest of the game.
   (when (and arg0 (= (-> arg0 extra level name) 'towera))
     (tower-crate-pickup! (-> this fact))

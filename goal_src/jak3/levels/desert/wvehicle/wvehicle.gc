@@ -234,6 +234,232 @@
        (logtest? (-> this v-flags) (vehicle-flag player-driving)))
   )
 
+(defun wvehicle-garage-active-for? ((this wvehicle))
+  (let ((bank (v-car-garage-bank-for (-> this info vehicle-type))))
+    (or (v-turtle-tuning-active-for? this)
+        (and (= (-> this info vehicle-type) (vehicle-type-u8 v-mirage)) *v-mirage-garage-enabled?*
+             (logtest? (-> this v-flags) (vehicle-flag player-driving)))
+        (and bank (-> bank enabled?) (logtest? (-> this v-flags) (vehicle-flag player-driving))))))
+
+
+(defun wvehicle-garage-applied-profile ((this wvehicle))
+  (let ((bank (v-car-garage-bank-for (-> this info vehicle-type))))
+    (cond (bank (-> bank applied))
+          ((= (-> this info vehicle-type) (vehicle-type-u8 v-mirage)) *v-mirage-garage-applied-profile*)
+          (else *v-turtle-garage-applied-profile*))))
+
+
+(defun wvehicle-garage-brakes-active? ((this wvehicle))
+  (let ((bank (v-car-garage-bank-for (-> this info vehicle-type))))
+    (if (or (v-turtle-tuning-active-for? this)
+            (and (wvehicle-garage-active-for? this)
+                 (if bank (-> bank brakes-enabled?) *v-mirage-garage-brakes-enabled?*)))
+        #t
+        #f)))
+
+
+(defun wvehicle-garage-engine-active? ((this wvehicle))
+  (let ((bank (v-car-garage-bank-for (-> this info vehicle-type))))
+    (or (v-turtle-tuning-active-for? this)
+        (and (wvehicle-garage-active-for? this)
+             (if bank (-> bank engine-enabled?) *v-mirage-garage-engine-enabled?*)))))
+
+
+(defun v-turtle-garage-tire-setting ((this wvehicle) (wheel vehicle-wheel-info) (setting int))
+  (let ((profile (-> (wvehicle-garage-applied-profile this) tires)) (front? (> (-> wheel local-pos z) 0.0)))
+    (case setting
+      ((0) (fmax 20.0 (fmin 45.0 (if front? (-> profile front-psi) (-> profile rear-psi)))))
+      ((1) (fmax -3.0 (fmin 1.0 (if front? (-> profile front-camber) (-> profile rear-camber)))))
+      (else (fmax -0.30 (fmin 0.30 (if front? (-> profile front-toe) (-> profile rear-toe))))))))
+
+(defun v-turtle-garage-tire-compliance ((this wvehicle) (wheel vehicle-wheel-info) (spring float))
+  ;; Series-compliance approximation: tire stiffness is proportional to pressure.
+  ;; Normalize at 32 PSI so defaults preserve the existing suspension force exactly.
+  (if (wvehicle-garage-active-for? this)
+      (* spring (/ 1.08 (+ 1.0 (* 0.08 (/ 32.0 (v-turtle-garage-tire-setting this wheel 0))))))
+      spring))
+
+(defun v-turtle-garage-tire-grip ((this wvehicle) (wheel vehicle-wheel-info) (surface vehicle-wheel-surface-type))
+  (if (wvehicle-garage-active-for? this)
+      (let* ((psi (v-turtle-garage-tire-setting this wheel 0))
+             (delta (/ (- psi 32.0) 13.0))
+             (loose? (or (= surface (vehicle-wheel-surface-type sand))
+                         (= surface (vehicle-wheel-surface-type dirt)))))
+        (fmax 0.80 (fmin 1.10 (+ 1.0 (* -0.10 (square delta))
+                                     (if loose? (* -0.12 delta) 0.0)))))
+      1.0))
+
+(defun v-turtle-garage-tire-drag ((this wvehicle) (wheel vehicle-wheel-info))
+  (if (wvehicle-garage-active-for? this)
+      (fmax 0.80 (fmin 1.50 (/ 32.0 (v-turtle-garage-tire-setting this wheel 0))))
+      1.0))
+
+(defun v-turtle-garage-toe-axis! ((this wvehicle) (wheel vehicle-wheel-info)
+                                 (side float) (axis vector) (up vector))
+  ;; Positive toe is toe-in per wheel. x-scale distinguishes the mirrored wheels;
+  ;; both sides share wheel-info, so local-pos.x cannot identify left vs right.
+  (when (wvehicle-garage-active-for? this)
+    (let* ((angle (* -182.04445 side (v-turtle-garage-tire-setting this wheel 2)))
+           (original (new 'stack 'vector)) (tangent (new 'stack 'vector)))
+      (vector-copy! original axis)
+      (vector-cross! tangent up original)
+      (vector-float*! axis original (cos angle))
+      (vector+float*! axis axis tangent (sin angle))
+      (vector+float*! axis axis up (* (vector-dot up original) (- 1.0 (cos angle))))))
+  (none))
+
+(defun v-turtle-garage-camber-grip ((this wvehicle) (wheel vehicle-wheel-info)
+                                   (side float) (normal vector) (body-right vector))
+  (if (wvehicle-garage-active-for? this)
+      (let* ((camber (v-turtle-garage-tire-setting this wheel 1))
+             (roll (vector-dot normal body-right))
+             (tilt (+ roll (* side (sin (* 182.04445 camber))))))
+        (fmax 0.80 (fmin 1.08 (- 1.0 (* 0.008 (square camber))
+                                    (* 0.8 (- (square tilt) (square roll)))))))
+      1.0))
+
+(defun v-turtle-garage-camber-force ((this wvehicle) (wheel vehicle-wheel-info) (side float) (load float))
+  ;; A modest camber thrust is included BEFORE the shared friction-circle limit.
+  (if (wvehicle-garage-active-for? this)
+      (* load 0.012 side (v-turtle-garage-tire-setting this wheel 1))
+      0.0))
+
+;; Opt-in read-only sampling for repeatable stock/STABILITY comparisons.
+;; No extra process, force or per-frame console output is introduced.
+(define *v-mirage-stability-test-active?* #f)
+(define *v-mirage-stability-test-owner* (new 'static 'array handle 1))
+(set! (-> *v-mirage-stability-test-owner* 0) (the-as handle #f))
+(define *v-mirage-stability-test-label* (new 'global 'string 512 (the-as string #f)))
+(define *v-mirage-stability-test-preset* -2)
+(define *v-mirage-stability-test-reversals* 0)
+(define *v-mirage-stability-test-elapsed* 0.0)
+(define *v-mirage-stability-test-distance* 0.0)
+(define *v-mirage-stability-test-start-speed* 0.0)
+(define *v-mirage-stability-test-end-speed* 0.0)
+(define *v-mirage-stability-test-max-speed* 0.0)
+(define *v-mirage-stability-test-lateral-peak* 0.0)
+(define *v-mirage-stability-test-lateral-sum-square* 0.0)
+(define *v-mirage-stability-test-rear-slip-peak* 0.0)
+(define *v-mirage-stability-test-rear-slip-sum-square* 0.0)
+(define *v-mirage-stability-test-wheel-side-peak* 0.0)
+(define *v-mirage-stability-test-yaw-peak* 0.0)
+(define *v-mirage-stability-test-yaw-sum-square* 0.0)
+(define *v-mirage-stability-test-last-yaw-sign* 0.0)
+(define *v-mirage-stability-test-last-reversal-time* 0.0)
+(define *v-mirage-stability-test-peak-slip-speed* 0.0)
+(define *v-mirage-stability-test-peak-slip-throttle* 0.0)
+(define *v-mirage-stability-test-peak-slip-steering* 0.0)
+(define *v-mirage-stability-test-peak-slip-brake* 0.0)
+
+(defun v-mirage-stability-test-stop! ()
+  (when *v-mirage-stability-test-active?*
+    (let ((duration (fmax 0.001 *v-mirage-stability-test-elapsed*)))
+      (format #t "[mirage-test] ~S preset-id=~D elapsed=~0,,3fs distance=~0,,3fm~%"
+        *v-mirage-stability-test-label* *v-mirage-stability-test-preset*
+        *v-mirage-stability-test-elapsed* *v-mirage-stability-test-distance*)
+      (format #t "[mirage-test] speed m/s: start=~0,,3f end=~0,,3f max-observed=~0,,3f~%"
+        *v-mirage-stability-test-start-speed* *v-mirage-stability-test-end-speed* *v-mirage-stability-test-max-speed*)
+      (format #t "[mirage-test] slip m/s: body-lateral peak=~0,,3f rms=~0,,3f rear-longitudinal peak=~0,,3f rms=~0,,3f wheel-side peak=~0,,3f~%"
+        *v-mirage-stability-test-lateral-peak* (sqrtf (/ *v-mirage-stability-test-lateral-sum-square* duration))
+        *v-mirage-stability-test-rear-slip-peak* (sqrtf (/ *v-mirage-stability-test-rear-slip-sum-square* duration))
+        *v-mirage-stability-test-wheel-side-peak*)
+      (format #t "[mirage-test] yaw native units: peak=~0,,3f rms=~0,,3f sign-reversals=~D~%"
+        *v-mirage-stability-test-yaw-peak* (sqrtf (/ *v-mirage-stability-test-yaw-sum-square* duration))
+        *v-mirage-stability-test-reversals*)
+      (format #t "[mirage-test] at peak rear slip: speed=~0,,3f steering=~0,,3f throttle=~0,,3f brake=~0,,3f~%"
+        *v-mirage-stability-test-peak-slip-speed* *v-mirage-stability-test-peak-slip-steering*
+        *v-mirage-stability-test-peak-slip-throttle* *v-mirage-stability-test-peak-slip-brake*))
+    (set! *v-mirage-stability-test-active?* #f)
+    (set! (-> *v-mirage-stability-test-owner* 0) (the-as handle #f)))
+  (none))
+
+(defun v-mirage-stability-test-start! ((label string))
+  (v-mirage-stability-test-stop!)
+  (let ((car (handle->process (-> *vehicle-info* handle-by-vehicle-type (vehicle-type-u8 v-mirage)))))
+    (if (and car (logtest? (-> (the-as wvehicle car) v-flags) (vehicle-flag player-driving)))
+        (begin
+          ;; Copy a bounded label: do not retain a listener-owned string pointer.
+          (clear *v-mirage-stability-test-label*)
+          (let ((count (min 80 (length label))))
+            (dotimes (index count)
+              (set! (-> *v-mirage-stability-test-label* data index) (-> label data index)))
+            (set! (-> *v-mirage-stability-test-label* data count) (the-as uint 0)))
+          (set! (-> *v-mirage-stability-test-owner* 0) (process->handle car))
+          (set! *v-mirage-stability-test-preset* *v-mirage-garage-active-preset*)
+          (set! *v-mirage-stability-test-reversals* 0)
+          (set! *v-mirage-stability-test-elapsed* 0.0)
+          (set! *v-mirage-stability-test-distance* 0.0)
+          (set! *v-mirage-stability-test-start-speed* 0.0)
+          (set! *v-mirage-stability-test-end-speed* 0.0)
+          (set! *v-mirage-stability-test-max-speed* 0.0)
+          (set! *v-mirage-stability-test-lateral-peak* 0.0)
+          (set! *v-mirage-stability-test-lateral-sum-square* 0.0)
+          (set! *v-mirage-stability-test-rear-slip-peak* 0.0)
+          (set! *v-mirage-stability-test-rear-slip-sum-square* 0.0)
+          (set! *v-mirage-stability-test-wheel-side-peak* 0.0)
+          (set! *v-mirage-stability-test-yaw-peak* 0.0)
+          (set! *v-mirage-stability-test-yaw-sum-square* 0.0)
+          (set! *v-mirage-stability-test-last-yaw-sign* 0.0)
+          (set! *v-mirage-stability-test-last-reversal-time* 0.0)
+          (set! *v-mirage-stability-test-peak-slip-speed* 0.0)
+          (set! *v-mirage-stability-test-peak-slip-throttle* 0.0)
+          (set! *v-mirage-stability-test-peak-slip-steering* 0.0)
+          (set! *v-mirage-stability-test-peak-slip-brake* 0.0)
+          (set! *v-mirage-stability-test-start-speed*
+            (/ (sqrtf (+ (square (-> (the-as wvehicle car) rbody lin-velocity x))
+                         (square (-> (the-as wvehicle car) rbody lin-velocity z)))) METER_LENGTH))
+          (set! *v-mirage-stability-test-active?* #t)
+          (format #t "[mirage-test] started ~S; stop with (v-mirage-stability-test-stop!)~%" *v-mirage-stability-test-label*))
+        (format #t "[mirage-test] Drive the Mirage before starting a capture.~%")))
+  (none))
+
+(defun v-mirage-stability-test-sample! ((this wvehicle) (dt float))
+  (when *v-mirage-stability-test-active?*
+    (let ((owner (handle->process (-> *v-mirage-stability-test-owner* 0))))
+      (cond
+        ((not owner) (v-mirage-stability-test-stop!))
+        ((= owner this)
+         (if (not (logtest? (-> this v-flags) (vehicle-flag player-driving)))
+             (v-mirage-stability-test-stop!)
+             (let* ((relative (new 'stack 'vector))
+                    (velocity (vector-! relative (-> this rbody lin-velocity) (-> this surface-velocity)))
+                    (speed (/ (sqrtf (+ (square (-> relative x)) (square (-> relative z)))) METER_LENGTH))
+                    (lateral (/ (fabs (vector-dot relative (-> this rbody matrix rvec))) METER_LENGTH))
+                    (yaw (vector-dot (-> this rbody ang-velocity) (-> this rbody matrix uvec)))
+                    (rear-slip 0.0))
+               velocity
+               (+! *v-mirage-stability-test-elapsed* dt)
+               (+! *v-mirage-stability-test-distance* (* speed dt))
+               (set! *v-mirage-stability-test-end-speed* speed)
+               (set! *v-mirage-stability-test-max-speed* (fmax *v-mirage-stability-test-max-speed* speed))
+               (set! *v-mirage-stability-test-lateral-peak* (fmax *v-mirage-stability-test-lateral-peak* lateral))
+               (+! *v-mirage-stability-test-lateral-sum-square* (* (square lateral) dt))
+               (set! *v-mirage-stability-test-yaw-peak* (fmax *v-mirage-stability-test-yaw-peak* (fabs yaw)))
+               (+! *v-mirage-stability-test-yaw-sum-square* (* (square yaw) dt))
+               ;; Count meaningful sign changes, with a native-unit noise deadband.
+               (when (> (fabs yaw) 0.05)
+                 (when (and (< (* yaw *v-mirage-stability-test-last-yaw-sign*) 0.0)
+                            (> (- *v-mirage-stability-test-elapsed* *v-mirage-stability-test-last-reversal-time*) 0.25))
+                   (inc! *v-mirage-stability-test-reversals*)
+                   (set! *v-mirage-stability-test-last-reversal-time* *v-mirage-stability-test-elapsed*))
+                 (set! *v-mirage-stability-test-last-yaw-sign* (sign yaw)))
+               (dotimes (index (-> this info physics-model wheel-count))
+                 (let ((wheel (-> this wheel index)))
+                   (when (> (-> wheel up-force) 0.0)
+                     (set! *v-mirage-stability-test-wheel-side-peak*
+                       (fmax *v-mirage-stability-test-wheel-side-peak* (/ (fabs (-> wheel side-vel)) METER_LENGTH)))
+                     (when (< (-> wheel info local-pos z) 0.0)
+                       (set! rear-slip (fmax rear-slip (/ (fabs (-> wheel forward-slip-vel)) METER_LENGTH))))))
+               (+! *v-mirage-stability-test-rear-slip-sum-square* (* (square rear-slip) dt))
+               (when (> rear-slip *v-mirage-stability-test-rear-slip-peak*)
+                 (set! *v-mirage-stability-test-rear-slip-peak* rear-slip)
+                 (set! *v-mirage-stability-test-peak-slip-speed* speed)
+                 (set! *v-mirage-stability-test-peak-slip-steering* (-> this controls steering))
+                 (set! *v-mirage-stability-test-peak-slip-throttle* (-> this controls throttle))
+                 (set! *v-mirage-stability-test-peak-slip-brake* (-> this controls brake)))))))))
+  )
+  (none))
+
 (defun v-turtle-tuning-category-count ((category int))
   (if (= category 2) 3 4)
   )
@@ -253,6 +479,7 @@
   )
 
 (defun v-turtle-tuning-open! ()
+  (v-turtle-garage-open!)
   (v-turtle-tuning-copy-applied-to-proposed!)
   (set! *v-turtle-tuning-category* 0)
   (set! *v-turtle-tuning-selection* 0)
@@ -262,6 +489,7 @@
   )
 
 (defun v-turtle-tuning-close! ()
+  (set! *v-turtle-garage-open?* #f)
   (set! *v-turtle-tuning-confirm?* #f)
   (set! *v-turtle-tuning-menu-open?* #f)
   (none)
@@ -369,24 +597,35 @@
   )
 
 (defun v-turtle-tuning-engine-torque ((this wvehicle) (stock float))
-  (if (v-turtle-tuning-active-for? this) (v-turtle-tuning-value 0 #f) stock)
-  )
-
-(defun v-turtle-tuning-final-drive ((this wvehicle) (stock float))
   stock
   )
 
+(defun v-turtle-tuning-final-drive ((this wvehicle) (stock float))
+  (if (wvehicle-garage-active-for? this)
+      (-> (-> (wvehicle-garage-applied-profile this) transmission) final-drive)
+      stock)
+  )
+
 (defun v-turtle-tuning-engine-inertia ((this wvehicle) (stock float))
-  (if (v-turtle-tuning-active-for? this) (v-turtle-tuning-value 1 #f) stock)
+  (if (wvehicle-garage-active-for? this) (-> (-> (wvehicle-garage-applied-profile this) engine) inertia) stock)
   )
 
 (defun v-turtle-tuning-engine-drag ((this wvehicle) (stock float))
-  (if (v-turtle-tuning-active-for? this) (v-turtle-tuning-value 9 #f) stock)
+  (if (wvehicle-garage-active-for? this) (-> (-> (wvehicle-garage-applied-profile this) engine) drag) stock)
   )
 
 (defun v-turtle-tuning-powerband ((this wvehicle) (stock float))
-  (if (v-turtle-tuning-active-for? this) (v-turtle-tuning-value 10 #f) stock)
+  (if (wvehicle-garage-active-for? this) (-> (-> (wvehicle-garage-applied-profile this) engine) powerband-width) stock)
   )
+
+(defun v-turtle-garage-max-rpm ((this wvehicle) (stock float))
+  (if (wvehicle-garage-active-for? this) (-> (-> (wvehicle-garage-applied-profile this) engine) max-rpm) stock))
+
+(defun v-turtle-garage-idle-rpm ((this wvehicle) (stock float))
+  (if (wvehicle-garage-active-for? this) (-> (-> (wvehicle-garage-applied-profile this) engine) idle-rpm) stock))
+
+(defun v-turtle-garage-peak-rpm ((this wvehicle) (stock float))
+  (if (wvehicle-garage-active-for? this) (-> (-> (wvehicle-garage-applied-profile this) engine) peak-torque-rpm) stock))
 
 (defun v-turtle-tuning-steering-response ((this wvehicle) (stock float))
   (if (v-turtle-tuning-active-for? this) (v-turtle-tuning-value 2 #f) stock)
@@ -399,11 +638,31 @@
   )
 
 (defun v-turtle-tuning-suspension-spring ((this wvehicle) (wheel vehicle-wheel-info) (stock float))
-  (v-turtle-tuning-wheel-value this wheel 6 7 stock)
+  (if (wvehicle-garage-active-for? this)
+      (if (> (-> wheel local-pos z) 0.0)
+          (-> (-> (wvehicle-garage-applied-profile this) suspension) front-spring)
+          (-> (-> (wvehicle-garage-applied-profile this) suspension) rear-spring))
+      stock)
   )
 
-(defun v-turtle-tuning-suspension-damping ((this wvehicle) (stock float))
-  (if (v-turtle-tuning-active-for? this) (v-turtle-tuning-value 8 #f) stock)
+(defun v-turtle-garage-compression ((this wvehicle) (wheel vehicle-wheel-info) (compression float))
+  (if (wvehicle-garage-active-for? this)
+      (fmax 0.0 (fmin 1.0 (+ compression
+        (/ (meters (-> (-> (wvehicle-garage-applied-profile this) suspension) ride-height)) (-> wheel travel)))))
+      compression)
+  )
+
+(defun v-turtle-garage-damping-force ((this wvehicle) (wheel vehicle-wheel-info) (velocity float) (stock float))
+  ;; Negative ground-normal velocity compresses the suspension. Positive
+  ;; velocity extends it, so rebound damping subtracts from spring support.
+  (if (wvehicle-garage-active-for? this)
+      (* (- velocity)
+         (if (< velocity 0.0)
+             (if (> (-> wheel local-pos z) 0.0)
+                 (-> (-> (wvehicle-garage-applied-profile this) suspension) front-compression-damping)
+                 (-> (-> (wvehicle-garage-applied-profile this) suspension) rear-compression-damping))
+             (-> (-> (wvehicle-garage-applied-profile this) suspension) rebound-damping)))
+      (* stock (fmax 0.0 (- velocity))))
   )
 
 (defun v-turtle-tuning-forward-grip ((this wvehicle) (wheel vehicle-wheel-info) (stock float))
@@ -411,16 +670,173 @@
   )
 
 (defun v-turtle-tuning-brake-strength ((this wvehicle) (stock float))
-  (if (v-turtle-tuning-active-for? this) (v-turtle-tuning-value 5 #f) stock)
+  stock
   )
+
+(defun v-turtle-garage-stock-front-bias ((this wvehicle))
+  (let* ((physics (-> this info physics-model))
+         (front (-> physics front-wheel))
+         (rear (-> physics rear-wheel))
+         (front-force (/ (-> front max-brake-torque) (* (-> front radius) (-> front scale))))
+         (rear-force (/ (-> rear max-brake-torque) (* (-> rear radius) (-> rear scale)))))
+    (/ front-force (+ front-force rear-force))))
+
+;; Only the current player's Turtle uses these four controller channels.
+;; Store the complete owner handle in an array rather than a symbol value slot.
+(define *v-turtle-brake-owner* (new 'static 'array handle 1))
+(set! (-> *v-turtle-brake-owner* 0) (the-as handle #f))
+(define *v-turtle-brake-pressure* (new 'static 'array float 4 1.0 1.0 1.0 1.0))
+(define *v-turtle-brake-lock-state* (new 'static 'array int 4))
+(define *v-turtle-brake-release-state* (new 'static 'array int 4))
+(define *v-turtle-brake-last-abs* -1)
+(define *v-turtle-brake-test-active?* #f)
+(define *v-turtle-brake-test-start-speed* 0.0)
+(define *v-turtle-brake-test-final-speed* 0.0)
+(define *v-turtle-brake-test-time* 0.0)
+(define *v-turtle-brake-test-distance* 0.0)
+(define *v-turtle-brake-test-front-slip* 0.0)
+(define *v-turtle-brake-test-rear-slip* 0.0)
+(define *v-turtle-brake-test-locks* 0)
+(define *v-turtle-brake-test-interventions* 0)
+(define *v-turtle-brake-test-position* (new 'static 'vector))
+
+(defun v-turtle-garage-finish-brake-test! ((reason string))
+  (when *v-turtle-brake-test-active?*
+    (format #t "[turtle-brakes] ~A initial=~F m/s final=~F m/s distance=~F m time=~F s~%"
+      reason *v-turtle-brake-test-start-speed* *v-turtle-brake-test-final-speed*
+      *v-turtle-brake-test-distance* *v-turtle-brake-test-time*)
+    (format #t "[turtle-brakes] front-slip=~F rear-slip=~F locks=~D abs-releases=~D~%"
+      *v-turtle-brake-test-front-slip* *v-turtle-brake-test-rear-slip*
+      *v-turtle-brake-test-locks* *v-turtle-brake-test-interventions*)
+    (set! *v-turtle-brake-test-active?* #f))
+  (none))
+
+(defun v-turtle-garage-prepare-brakes! ((this wvehicle) (dt float))
+  (when (!= (handle->process (-> *v-turtle-brake-owner* 0)) this)
+    (v-turtle-garage-finish-brake-test! "vehicle changed")
+    (set! (-> *v-turtle-brake-owner* 0) (process->handle this))
+    (set! *v-turtle-brake-last-abs* -1))
+  (when (!= *v-turtle-brake-last-abs* (-> (-> (wvehicle-garage-applied-profile this) brakes) abs-mode))
+    (dotimes (index 4)
+      (set! (-> *v-turtle-brake-pressure* index) 1.0)
+      (set! (-> *v-turtle-brake-lock-state* index) 0)
+      (set! (-> *v-turtle-brake-release-state* index) 0))
+    (set! *v-turtle-brake-last-abs* (-> (-> (wvehicle-garage-applied-profile this) brakes) abs-mode)))
+  (let ((speed (/ (sqrtf (+ (square (-> this rbody lin-velocity x))
+                            (square (-> this rbody lin-velocity z)))) METER_LENGTH))
+        (braking? (or (> (-> this controls brake) 0.05) (> (-> this controls handbrake) 0.05))))
+    (set! *v-turtle-brake-test-final-speed* speed)
+    (cond
+      (*v-turtle-brake-test-active?*
+       (let ((distance (/ (sqrtf (+ (square (- (-> this rbody position x) (-> *v-turtle-brake-test-position* x)))
+                                    (square (- (-> this rbody position z) (-> *v-turtle-brake-test-position* z))))) METER_LENGTH)))
+         (if (> distance 20.0)
+             (v-turtle-garage-finish-brake-test! "position reset")
+             (begin
+               (+! *v-turtle-brake-test-distance* distance)
+               (+! *v-turtle-brake-test-time* dt)
+               (cond
+                 ((< speed 0.5) (v-turtle-garage-finish-brake-test! "stopped"))
+                 ((not braking?) (v-turtle-garage-finish-brake-test! "brake released")))))))
+      ((and braking? (> speed 2.0))
+       (set! *v-turtle-brake-test-active?* #t)
+       (set! *v-turtle-brake-test-start-speed* speed)
+       (set! *v-turtle-brake-test-time* 0.0)
+       (set! *v-turtle-brake-test-distance* 0.0)
+       (set! *v-turtle-brake-test-front-slip* 0.0)
+       (set! *v-turtle-brake-test-rear-slip* 0.0)
+       (set! *v-turtle-brake-test-locks* 0)
+       (set! *v-turtle-brake-test-interventions* 0)
+       (dotimes (index 4)
+         (set! (-> *v-turtle-brake-lock-state* index) 0)
+         (set! (-> *v-turtle-brake-release-state* index) 0))
+       (format #t "[turtle-brakes] begin initial=~F m/s bias=~F front=~F% rear=~F%~%"
+         speed (-> (-> (wvehicle-garage-applied-profile this) brakes) front-bias)
+         (-> (-> (wvehicle-garage-applied-profile this) brakes) front-torque)
+         (-> (-> (wvehicle-garage-applied-profile this) brakes) rear-torque))
+       (format #t "[turtle-brakes] pedal=~D ABS=~D hand=~F%~%"
+         (-> (-> (wvehicle-garage-applied-profile this) brakes) pedal-response)
+         (-> (-> (wvehicle-garage-applied-profile this) brakes) abs-mode)
+         (-> (-> (wvehicle-garage-applied-profile this) brakes) handbrake-strength))
+       (dotimes (index 4)
+         (let ((wheel (-> this wheel index)))
+           (when (-> wheel surface)
+             (format #t "[turtle-brakes] wheel=~D surface=~D~%"
+                     index (the-as int (-> wheel surface surface-type)))))))))
+
+  (vector-copy! *v-turtle-brake-test-position* (-> this rbody position))
+  (none))
+
+(defun v-turtle-garage-wheel-pressure ((this wvehicle) (index int) (dt float))
+  (let* ((wheel (-> this wheel index))
+         (mode (-> (-> (wvehicle-garage-applied-profile this) brakes) abs-mode))
+         (speed (fabs (-> wheel forward-vel)))
+         (loaded? (and (-> wheel surface) (> (-> wheel up-force) 0.0) (> speed (meters 2))))
+         (slip 0.0)
+         (releasing? #f))
+    (when loaded?
+      (set! slip
+        (fmax 0.0 (fmin 1.0
+          (/ (- speed (* (sign (-> wheel forward-vel)) (-> wheel rev)
+                         (-> wheel info radius) (-> wheel info scale))) speed)))))
+    (cond
+      ((or (zero? mode) (not loaded?) (< (-> this controls brake) 0.02)
+           (and (>= index 2) (> (-> this controls handbrake) 0.05)))
+       (set! (-> *v-turtle-brake-pressure* index) 1.0))
+      (else
+       (let ((threshold (case mode ((1) 0.30) ((2) 0.20) (else 0.12))))
+         (cond
+           ((> slip threshold)
+            (let ((before (-> *v-turtle-brake-pressure* index)))
+              (seek! (-> *v-turtle-brake-pressure* index) 0.0
+                     (* (case mode ((1) 12.0) ((2) 18.0) (else 24.0)) dt))
+              (set! releasing? (< (-> *v-turtle-brake-pressure* index) before))))
+           ((< slip (- threshold 0.05))
+            (seek! (-> *v-turtle-brake-pressure* index) 1.0 (* 4.0 dt)))))))
+    (when *v-turtle-brake-test-active?*
+      (if (< index 2)
+          (set! *v-turtle-brake-test-front-slip* (fmax *v-turtle-brake-test-front-slip* slip))
+          (set! *v-turtle-brake-test-rear-slip* (fmax *v-turtle-brake-test-rear-slip* slip)))
+      (when (and releasing? (zero? (-> *v-turtle-brake-release-state* index)))
+        (+! *v-turtle-brake-test-interventions* 1))
+      (when (and loaded? (> slip 0.95) (zero? (-> *v-turtle-brake-lock-state* index)))
+        (+! *v-turtle-brake-test-locks* 1)))
+    (set! (-> *v-turtle-brake-release-state* index) (if releasing? 1 0))
+    (set! (-> *v-turtle-brake-lock-state* index) (if (and loaded? (> slip 0.95)) 1 0))
+    (-> *v-turtle-brake-pressure* index)))
+
+(defun v-turtle-garage-pedal-curve ((this wvehicle) (pedal float))
+  (case (-> (-> (wvehicle-garage-applied-profile this) brakes) pedal-response)
+    ((0) (square pedal))
+    ((2) (sqrtf (fmax 0.0 pedal)))
+    (else pedal)))
+
+(defun v-turtle-garage-brake-torque ((this wvehicle) (wheel vehicle-wheel-info) (pressure float))
+  (let* ((profile (-> (wvehicle-garage-applied-profile this) brakes))
+         (front? (> (-> wheel local-pos z) 0.0))
+         (stock-bias (v-turtle-garage-stock-front-bias this))
+         (bias (* 0.01 (-> profile front-bias)))
+         (maximum (* (-> wheel max-brake-torque) (-> this info handling brake-factor)
+                     (* 0.01 (if front? (-> profile front-torque) (-> profile rear-torque)))
+                     (if front? (/ bias stock-bias) (/ (- 1.0 bias) (- 1.0 stock-bias)))))
+         (hand-maximum (if front? 0.0
+                           (* (-> wheel max-brake-torque) (-> this info handling brake-factor)
+                              (* 0.01 (-> profile handbrake-strength))))))
+    (fmin (fmax maximum hand-maximum)
+          (+ (* maximum (v-turtle-garage-pedal-curve this (-> this controls brake)) pressure)
+             (* hand-maximum (-> this controls handbrake))))))
 
 (defun v-turtle-tuning-turbo-strength ((this wvehicle) (stock float))
-  stock
-  )
+  (let ((bank (v-car-garage-bank-for (-> this info vehicle-type))))
+    (if (and bank (-> bank boost-enabled?) (logtest? (-> this v-flags) (vehicle-flag player-driving)))
+        (-> bank applied-boost strength) stock)))
+
 
 (defun v-turtle-tuning-turbo-duration ((this wvehicle) (stock uint))
-  stock
-  )
+  (let ((bank (v-car-garage-bank-for (-> this info vehicle-type))))
+    (if (and bank (-> bank boost-enabled?) (logtest? (-> this v-flags) (vehicle-flag player-driving)))
+        (the uint (seconds (-> bank applied-boost duration))) stock)))
+
 
 (defun gila-stomper-fwd-enabled? ((this wvehicle))
   (and (= (-> this info vehicle-type) (vehicle-type-u8 v-scorpion))
@@ -577,6 +993,12 @@
       #t #f))
 
 (defun wvehicle-effective-gear-count ((this wvehicle))
+  ;; Purchased limits belong to the player's car, never shared constants/NPCs.
+  (let ((car (hero-kleiver-vehicle-index (the int (-> this info vehicle-type)))))
+    (when (and (>= car 0)
+               (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+               (logtest? (-> this v-flags) (vehicle-flag player-driving)))
+      (return (+ 1 (hero-kleiver-gears car)))))
   (if (hero-extended-gears? this)
       (case (-> this info vehicle-type)
         (((vehicle-type-u8 v-turtle)) 7)
@@ -588,8 +1010,46 @@
         (else (the int (-> this info transmission gear-count))))
       (the int (-> this info transmission gear-count))))
 
+(defun v-car-garage-ratio-at ((this wvehicle) (gear int))
+  ;; Only called for one of the explicit six banks. Preserve native fifth gears
+  ;; and Hero-generated ratios relative to the tuned fourth, including Scorpion.
+  (let* ((bank (v-car-garage-bank-for (-> this info vehicle-type)))
+         (profile (-> bank applied transmission))
+         (range (if (v-toad-low-range? this) 2.0 1.0)))
+    (* range
+       (cond ((zero? gear) (-> this info transmission gear-ratio-array 0))
+             ((= gear 1) (-> profile first)) ((= gear 2) (-> profile second))
+             ((= gear 3) (-> profile third)) ((= gear 4) (-> profile fourth))
+             (else
+               (* (/ (-> profile fourth) (-> bank stock transmission fourth))
+                  (if (and (not (hero-extended-gears? this)) (< gear (-> this info transmission gear-count)))
+                      (-> this info transmission gear-ratio-array gear)
+                      (if (= (-> this info vehicle-type) (vehicle-type-u8 v-scorpion))
+                          (case gear ((5) 0.67) ((6) 0.57) (else 0.49))
+                          (case gear ((5) 0.8) ((6) 0.67) ((7) 0.57) ((8) 0.49) ((9) 0.42) (else 0.36))))))))))
+
+(defun v-turtle-garage-gear-ratio ((this wvehicle) (stock float))
+  (if (wvehicle-garage-active-for? this)
+      (if (v-car-garage-bank-for (-> this info vehicle-type))
+          (v-car-garage-ratio-at this (the int (-> this gear-select)))
+      (let ((profile (-> (wvehicle-garage-applied-profile this) transmission)))
+        ;; Index zero remains reverse; neutral/clutch logic is handled elsewhere.
+        ;; Preserve the existing Hero gear count and overdrive spacing from fourth.
+        (case (-> this gear-select)
+          ((1) (-> profile first)) ((2) (-> profile second))
+          ((3) (-> profile third)) ((4) (-> profile fourth))
+          ((5 6 7 8 9 10) (if (hero-extended-gears? this) (* stock (-> profile fourth)) stock))
+          (else stock))))
+      stock))
+
 (defun wvehicle-effective-gear-ratio ((this wvehicle))
+  ;; Loading a different profile/save or taking over an NPC must not leave an
+  ;; unavailable gear selected before the engine reads its ratio.
+  (when (and (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+             (logtest? (-> this v-flags) (vehicle-flag player-driving)))
+    (set! (-> this gear-select) (min (-> this gear-select) (- (wvehicle-effective-gear-count this) 1))))
   ;; Hero overdrive is local to the vehicle; never mutate shared constants.
+  (v-turtle-garage-gear-ratio this
   (* (if (v-toad-low-range? this) 2.0 1.0)
      (if (hero-extended-gears? this)
       (case (-> this info vehicle-type)
@@ -631,7 +1091,7 @@
            ((9) 0.42)
            ((10) 0.36)
            (else (-> this info transmission gear-ratio-array (-> this gear-select))))))
-      (-> this info transmission gear-ratio-array (-> this gear-select)))))
+      (-> this info transmission gear-ratio-array (-> this gear-select))))))
 
 (defun tough-puppy-clutch-held? ((this wvehicle))
   (if (and (tough-puppy-manual-gears-active? this) (cpad-hold? 0 l2))
@@ -811,7 +1271,7 @@
                 (-> this rbody matrix fvec)))
         (fmax 1.0 (-> this avg-drive-wheel-radius)))
      (fabs (wvehicle-effective-gear-ratio this))
-     (-> this info transmission final-drive-ratio))
+     (v-turtle-tuning-final-drive this (-> this info transmission final-drive-ratio)))
   )
 
 (defun tough-puppy-clutch-release-rate ((this wvehicle))
@@ -916,27 +1376,91 @@
       #f)
   )
 
+(defun v-turtle-garage-auto-shift? ((this wvehicle))
+  (and (wvehicle-garage-active-for? this) (not (manual-gears-active? this))))
+
+(defun v-turtle-garage-upshift-rpm ((this wvehicle) (stock float))
+  (if (v-turtle-garage-auto-shift? this)
+      (-> (-> (wvehicle-garage-applied-profile this) automatic) upshift-rpm) stock))
+
+(defun v-turtle-garage-downshift-rpm ((this wvehicle) (stock float))
+  (if (v-turtle-garage-auto-shift? this)
+      (-> (-> (wvehicle-garage-applied-profile this) automatic) downshift-rpm) stock))
+
+(defun v-turtle-garage-shift-delay ((this wvehicle) (stock int))
+  ;; Only automatic shifts change their real, clocked clutch-open dwell.
+  ;; 100% returns the original delay exactly, including its clutch-level logic.
+  (if (v-turtle-garage-auto-shift? this)
+      (max 1 (the int (* (the float stock)
+                        (/ 100.0 (-> (-> (wvehicle-garage-applied-profile this) automatic) response)))))
+      stock))
+
+(defun v-turtle-garage-auto-downshift-safe? ((this wvehicle) (rpm float))
+  ;; Predict lower-gear RPM using the actual tuned ratios. A wide gear gap
+  ;; must not cause a downshift that immediately crosses the upshift threshold.
+  (if (and (v-turtle-garage-auto-shift? this) (> (-> this gear-select) 1))
+      (let* ((profile (-> (wvehicle-garage-applied-profile this) transmission))
+             (lower (if (v-car-garage-bank-for (-> this info vehicle-type))
+                        (v-car-garage-ratio-at this (- (the int (-> this gear-select)) 1))
+                      (case (-> this gear-select)
+                      ((2) (-> profile first)) ((3) (-> profile second))
+                      ((4) (-> profile third)) ((5) (-> profile fourth))
+                      ((6) (* 0.8 (-> profile fourth)))
+                      ((7) (* 0.67 (-> profile fourth)))
+                      ((8) (* 0.57 (-> profile fourth)))
+                      ((9) (* 0.49 (-> profile fourth)))
+                      (else (* 0.42 (-> profile fourth))))))
+             (predicted (* rpm (/ lower (fabs (wvehicle-effective-gear-ratio this))))))
+        (< predicted (* 0.95 (-> (-> (wvehicle-garage-applied-profile this) automatic) upshift-rpm))))
+      #t))
+
 (defmethod wvehicle-method-166 ((this wvehicle) (arg0 float) (arg1 float))
   (let* ((v1-0 (-> this info))
          (engine-drag (v-turtle-tuning-engine-drag this (-> v1-0 engine drag)))
-         (powerband-width (v-turtle-tuning-powerband this (-> v1-0 engine powerband-width-rpm))))
+         (powerband-width (v-turtle-tuning-powerband this (-> v1-0 engine powerband-width-rpm)))
+         (peak-rpm (v-turtle-garage-peak-rpm this (-> v1-0 engine peak-torque-rpm))))
+    ;; Balance idle torque using the same curve that drives the wheels.
+    ;; Restoring Mirage engine defaults restores the native idle compensation too.
+    (when (and (= (-> this info vehicle-type) (vehicle-type-u8 v-mirage))
+               (logtest? (-> this v-flags) (vehicle-flag player-driving))
+               (not *v-mirage-garage-engine-enabled?*))
+      (wvehicle-method-167 this))
+    (let ((bank (v-car-garage-bank-for (-> this info vehicle-type))))
+      (when (and bank (not (-> bank engine-enabled?))
+                 (logtest? (-> this v-flags) (vehicle-flag player-driving)))
+        (wvehicle-method-167 this)))
+    (when (wvehicle-garage-engine-active? this)
+      (let* ((idle-rpm (v-turtle-garage-idle-rpm this (-> v1-0 engine idle-rpm)))
+             (curve (fmax 0.2 (- 1.0 (square (/ (- idle-rpm peak-rpm) powerband-width))))))
+        (set! (-> this idle-throttle)
+              (fmax 0.0 (fmin 1.0 (/ (* engine-drag idle-rpm)
+                                    (* peak-rpm (+ 1.0 engine-drag) curve)))))))
     (* (-> this engine-max-torque)
        (+ (* (+ 1.0 engine-drag)
-             (if (< arg0 (-> v1-0 engine max-rpm))
+             (if (< arg0 (v-turtle-garage-max-rpm this (-> v1-0 engine max-rpm)))
                  1.0
                  0.0
                  )
              (fmax (-> this idle-throttle) arg1)
-             (fmax 0.2 (- 1.0 (square (/ (- arg0 (-> v1-0 engine peak-torque-rpm)) powerband-width))))
+             (fmax 0.2 (- 1.0 (square (/ (- arg0 peak-rpm) powerband-width))))
              )
-          (* -1.0 (/ arg0 (-> v1-0 engine peak-torque-rpm)) engine-drag)
+          (* -1.0 (/ arg0 peak-rpm) engine-drag)
           )
        )
     )
   )
 
 (defmethod wvehicle-method-164 ((this wvehicle) (arg0 vehicle-wheel-state) (arg1 vehicle-wheel-info))
-  (let ((gp-0 (new 'stack-no-clear 'wvehicle-stack-type6)))
+  (let ((gp-0 (new 'stack-no-clear 'wvehicle-stack-type6))
+        (camber-half-angle (-> arg1 camber))
+        (wheel-yaw (-> arg0 steer-angle)))
+    ;; Build the visual alignment from stock pose plus APPLIED session offsets.
+    ;; Camber stores a half-angle: -degrees/2 leans the top inward on both sides
+    ;; after x-scale mirrors the Z rotation. Toe matches the contact-axis yaw.
+    ;; Keep these offsets local: never edit wheel-info, steer-angle or local-axis.
+    (when (wvehicle-garage-active-for? this)
+      (-! camber-half-angle (* 91.022225 (v-turtle-garage-tire-setting this arg1 1)))
+      (-! wheel-yaw (* 182.04445 (-> arg0 x-scale) (v-turtle-garage-tire-setting this arg1 2))))
     (set-vector! (-> gp-0 vec0) 1.0 0.0 0.0 1.0)
     (set-vector! (-> gp-0 vec1) 0.0 1.0 0.0 1.0)
     (quaternion-copy! (-> gp-0 quat3) (-> this root quat))
@@ -957,8 +1481,8 @@
     (set! (-> arg0 sin-susp-ang) (fmax -1.0 (fmin 1.0 (/ (-> gp-0 float0) (-> arg1 susp-arm-length)))))
     (set! (-> arg0 cos-susp-ang) (sqrtf (- 1.0 (square (-> arg0 sin-susp-ang)))))
     (quaternion-identity! (-> gp-0 quat4))
-    (set! (-> gp-0 quat4 z) (* (sin (-> arg1 camber)) (-> arg0 x-scale)))
-    (set! (-> gp-0 quat4 w) (cos (-> arg1 camber)))
+    (set! (-> gp-0 quat4 z) (* (sin camber-half-angle) (-> arg0 x-scale)))
+    (set! (-> gp-0 quat4 w) (cos camber-half-angle))
     (when (logtest? (-> arg1 flags) (vehicle-wheel-flag vwf5))
       (quaternion-set!
         (-> gp-0 quat0)
@@ -981,7 +1505,7 @@
       (* (-> arg1 steer-arm-length) (-> arg0 x-scale))
       )
     (vector-matrix*! (-> gp-0 vec3) (-> gp-0 vec2) (-> gp-0 mat0))
-    (quaternion-vector-angle! (-> gp-0 quat2) (-> gp-0 vec1) (-> arg0 steer-angle))
+    (quaternion-vector-angle! (-> gp-0 quat2) (-> gp-0 vec1) wheel-yaw)
     (quaternion-vector-angle! (-> gp-0 quat1) (-> gp-0 vec0) (-> arg0 angle))
     (quaternion*! (-> gp-0 quat0) (-> gp-0 quat2) (-> gp-0 quat4))
     (quaternion*! (-> gp-0 quat0) (-> gp-0 quat0) (-> gp-0 quat1))
@@ -1343,20 +1867,20 @@
                           (new 'static 'rgba :r 153 :g 37 :b 31 :a 128) #x3fffff)
         (draw-sprite2d-xy buf x (+ bar-y 1)
                           (the int (* (the float width) (fmax 0.0 (fmin 1.0
-                            (/ (-> this engine-rpm) (-> this info engine max-rpm)))))) 3
+                            (/ (-> this engine-rpm) (v-turtle-garage-max-rpm this (-> this info engine max-rpm))))))) 3
                           (new 'static 'rgba :r 133 :g 186 :b 234 :a 128) #x3fffff)
         ;; Green is this car's configured downshift point.  It is deliberately
         ;; hidden in first/reverse because no lower forward gear exists.
         (when (> (-> this gear-select) 1)
           (draw-sprite2d-xy buf
                             (+ x (the int (* (the float (- width 1)) (fmin 1.0
-                              (/ (-> this info transmission downshift-rpm)
-                                 (-> this info engine max-rpm))))))
+                              (/ (v-turtle-garage-downshift-rpm this (-> this info transmission downshift-rpm))
+                                 (v-turtle-garage-max-rpm this (-> this info engine max-rpm)))))))
                             bar-y 3 5
                             (new 'static 'rgba :r 226 :g 235 :b 136 :a 160) #x3fffff))
         (draw-sprite2d-xy buf
                           (+ x (the int (* (the float (- width 1)) (fmin 1.0
-                            (/ (tough-puppy-road-rpm this) (-> this info engine max-rpm))))))
+                            (/ (tough-puppy-road-rpm this) (v-turtle-garage-max-rpm this (-> this info engine max-rpm)))))))
                           (- bar-y 2) 1 9
                           (new 'static 'rgba :r 255 :g 200 :b 48 :a 128) #x3fffff)))))
   (none)
@@ -1476,8 +2000,8 @@
                         (or (cpad-pressed? 0 square) (cpad-pressed? 0 l2)))))
       (set! *tough-puppy-engine-stalled?* #f)
       (set! *tough-puppy-low-rpm-seconds* 0.0)
-      (set! (-> this engine-rev) (* 0.10471976 (-> this info engine idle-rpm)))
-      (set! (-> this sound-engine-rpm) (-> this info engine idle-rpm))
+      (set! (-> this engine-rev) (* 0.10471976 (v-turtle-garage-idle-rpm this (-> this info engine idle-rpm))))
+      (set! (-> this sound-engine-rpm) (v-turtle-garage-idle-rpm this (-> this info engine idle-rpm)))
       (set! (-> this clutch-grab) 0.0)))
   (let ((s5-0 (-> this info)))
     (let ((s4-0 (new 'stack-no-clear 'wvehicle-physics-work)))
@@ -1497,7 +2021,7 @@
                    (= 0.0 (-> this controls throttle)))
               (and (logtest? (vehicle-flag turbo-boost) (-> this v-flags))
                    (= (-> this gear-select) (+ (wvehicle-effective-gear-count this) -1))
-                   (< (-> s5-0 transmission upshift-rpm) (-> s4-0 mat uvec x))
+                   (< (v-turtle-garage-upshift-rpm this (-> s5-0 transmission upshift-rpm)) (-> s4-0 mat uvec x))
                    )
               )
           (set! (-> s4-0 mat uvec z) 0.0)
@@ -1524,7 +2048,7 @@
            (set! (-> this next-gear-select) 1)
            )
           ((and (not (manual-gears-active? this))
-                (< (-> s5-0 transmission upshift-rpm) (-> s4-0 mat uvec y))
+                (< (v-turtle-garage-upshift-rpm this (-> s5-0 transmission upshift-rpm)) (-> s4-0 mat uvec y))
                 (and (< (-> this gear-select) (+ (wvehicle-effective-gear-count this) -1))
                      (> (-> this gear-select) 0)
                      (= (-> this clutch-grab) 1.0)
@@ -1534,8 +2058,9 @@
            (set! (-> this next-gear-select) (+ (-> this gear-select) 1))
            )
           ((and (not (manual-gears-active? this))
-                (< (-> s4-0 mat uvec y) (-> s5-0 transmission downshift-rpm))
+                (< (-> s4-0 mat uvec y) (v-turtle-garage-downshift-rpm this (-> s5-0 transmission downshift-rpm)))
                 (< 1 (-> this gear-select))
+                (v-turtle-garage-auto-downshift-safe? this (-> s4-0 mat uvec y))
                 )
            (set! (-> this next-gear-select) (+ (-> this gear-select) -1))
            )
@@ -1593,7 +2118,7 @@
              ;; selected gear. A rev-matched shift therefore clears sooner.
              (set! *tough-puppy-clutch-mismatch*
                    (fabs (- (tough-puppy-road-rpm this) (-> this engine-rpm)))))
-            (when (< (the-as uint (tough-puppy-shift-delay this))
+            (when (< (the-as uint (v-turtle-garage-shift-delay this (tough-puppy-shift-delay this)))
                      (- (the-as uint (-> s4-0 mat uvec w)) (the-as uint (-> this shift-time))))
              (set! (-> this shift-state) (the-as uint 3))
              (set! (-> this shift-time) (the-as uint (-> s4-0 mat uvec w)))
@@ -1668,10 +2193,13 @@
                  (+ 0.92 (* 0.08 (sin (* 1747.6267 (the float (current-time)))))))))
       ;; Closed-throttle pumping drag is transmitted only through the clutch.
       (when (and (< (-> this controls throttle) 0.05)
-                 (> (-> this engine-rpm) (+ (-> this info engine idle-rpm) 200.0)))
+                 (> (-> this engine-rpm) (+ (v-turtle-garage-idle-rpm this (-> this info engine idle-rpm)) 200.0)))
         (set! (-> this engine-torque)
               (* -1.0 (tough-puppy-engine-braking this) (-> this engine-max-torque)
-                 (/ (-> this engine-rpm) (-> this info engine peak-torque-rpm))))))
+                 (/ (-> this engine-rpm) (v-turtle-garage-peak-rpm this (-> this info engine peak-torque-rpm)))
+                 (if (wvehicle-garage-active-for? this)
+                     (/ (-> (-> (wvehicle-garage-applied-profile this) engine) drag) (-> this info engine drag))
+                     1.0)))))
     (when (> (-> this engine-torque) 0.0)
       (*! (-> this engine-torque)
           (+ 1.0 (fmax
@@ -1693,7 +2221,7 @@
             (+ f0-13 (* (square (-> this final-drive-ratio))
                         (+ (-> s5-0 transmission inertia)
                            (* (square (-> this gear-ratio))
-                              (+ (-> this clutch-inertia) (* (-> s5-0 engine inertia) (-> this clutch-grab)))
+                              (+ (-> this clutch-inertia) (* (v-turtle-tuning-engine-inertia this (-> s5-0 engine inertia)) (-> this clutch-grab)))
                               )
                            )
                         )
@@ -1724,9 +2252,11 @@
               (+! f0-26 (-> this controls handbrake))
               )
           (+! (-> a0-14 braking-torque)
+              (if (wvehicle-garage-brakes-active? this)
+                  (v-turtle-garage-brake-torque this a1-5 1.0)
               (* (fmin 1.0 f0-26)
                  (v-turtle-tuning-brake-strength this (-> a1-5 max-brake-torque))
-                 (-> s5-0 handling brake-factor)))
+                 (-> s5-0 handling brake-factor))))
           )
         (+! (-> this wheel-braking-torque) (-> a0-14 braking-torque))
         (when (wvehicle-wheel-driven? this a1-5)
@@ -1740,7 +2270,29 @@
   (none)
   )
 
+(define-extern *v-turtle-ability-loadout* int)
+(define-extern *v-toad-ability-loadout* int)
+(define-extern *v-scorpion-ability-loadout* int)
+(define-extern *v-fox-ability-loadout* int)
+(define-extern *v-mirage-ability-loadout* int)
+(define-extern *v-x-ride-ability-loadout* int)
+(define-extern *v-snake-active-radar-equipped?* symbol)
+(define-extern *v-rhino-active-radar-equipped?* symbol)
+
+(defun wvehicle-active-radar-equipped? ((this wvehicle))
+  (case (-> this info vehicle-type)
+    (((vehicle-type-u8 v-turtle)) (= *v-turtle-ability-loadout* 9))
+    (((vehicle-type-u8 v-snake)) *v-snake-active-radar-equipped?*)
+    (((vehicle-type-u8 v-scorpion)) (= *v-scorpion-ability-loadout* 9))
+    (((vehicle-type-u8 v-toad)) (= *v-toad-ability-loadout* 9))
+    (((vehicle-type-u8 v-fox)) (= *v-fox-ability-loadout* 9))
+    (((vehicle-type-u8 v-rhino)) *v-rhino-active-radar-equipped?*)
+    (((vehicle-type-u8 v-mirage)) (= *v-mirage-ability-loadout* 9))
+    (((vehicle-type-u8 v-x-ride)) (= *v-x-ride-ability-loadout* 9)) (else #f)))
+
 (defmethod vehicle-method-92 ((this wvehicle) (arg0 vehicle-controls))
+  (when (logtest? (-> this v-flags) (vehicle-flag player-driving))
+    (hero-active-radar-driver! (process->handle this) (wvehicle-active-radar-equipped? this)))
   ;; Sand Shark: 0.2 seconds from neutral to full steering, not an instant snap.
   (seek! (-> this controls steering) (-> arg0 steering)
          (* (if (= (-> this info vehicle-type) (vehicle-type-u8 v-snake)) 5.0 8.0)
@@ -1788,7 +2340,11 @@
          (set! f0-11 0.0))
        )
       )
-    (seek! (-> this controls throttle) f0-11 (* 8.0 (seconds-per-frame)))
+    (seek! (-> this controls throttle) f0-11
+           (* (if (wvehicle-garage-active-for? this)
+                  (-> (-> (wvehicle-garage-applied-profile this) engine) throttle-response)
+                  8.0)
+              (seconds-per-frame)))
     ;; Square has become reverse throttle: release the forward brake fully
     ;; before clutch engagement instead of dragging it through the launch.
     (when (and (tough-puppy-manual-gears-active? this)
@@ -2137,6 +2693,8 @@
 
 ;; WARN: Return type mismatch symbol vs none.
 (defmethod alloc-rbody-control! ((this wvehicle) (arg0 rigid-body-object-constants))
+  (when (= (-> (the-as rigid-body-vehicle-constants arg0) vehicle-type) (vehicle-type-u8 v-marauder))
+    (hero-active-radar-track! this 0))
   (let ((s4-0 (new 'stack-no-clear 'inline-array 'quaternion 2)))
     (vector-y-quaternion! (-> s4-0 0 vec) (-> this root quat))
     (vector+float*!

@@ -672,6 +672,33 @@
     )
   )
 
+;; Lid 1 has its own constants; other lids retain the original shared mass.
+(define *vol-stone-lid-1-rigid-body-constants*
+  (new 'static 'rigid-body-object-constants
+    :info (new 'static 'rigid-body-info
+      :mass 4.0
+      :inv-mass 0.25
+      :linear-damping 0.98
+      :angular-damping 0.92
+      :bounce-factor 0.1
+      :friction-factor 0.1
+      :cm-offset-joint (new 'static 'vector :y 2048.0 :w 1.0)
+      :inertial-tensor-box (new 'static 'array meters 3 (meters 8) (meters 1) (meters 8))
+      )
+    :extra (new 'static 'rigid-body-object-extra-info
+      :max-time-step 0.033333335
+      :gravity (meters 80)
+      :idle-distance (meters 200)
+      :attack-force-scale 10.0
+      )
+    :name '*vol-stone-lid-1-rigid-body-constants*
+    )
+  )
+
+(define *vol-stone-lid-1-steam-lift-scale* 0.30)
+(define *spinning-hole-3-steam-lift-scale* 0.50)
+(define *vol-stone-lid-1-force-logged?* #f)
+
 (define *vol-stone-lid-rider-tilt-scale* 90.0)
 
 ;; Runtime-only puzzle state.  The handles are replaced when Volcano actors respawn.
@@ -701,8 +728,10 @@
          (< (vector-vector-xz-distance (-> lid root trans)
                                        (-> (the-as process-drawable hole) root trans))
             6144.0)
-         (< (fabs (- (-> lid root trans y)
-                     (-> (the-as process-drawable hole) root trans y)))
+         ;; Match the vent's native in-hole event: signed height, not abs(height).
+         ;; A lid below the vent origin still plugs it in the existing system.
+         (< (- (-> lid root trans y)
+               (-> (the-as process-drawable hole) root trans y))
             2048.0)
          )
     )
@@ -757,12 +786,24 @@
   (none)
   )
 
+(defun vol-stone-lid-number ((this vol-stone-lid))
+  ;; extra-id is a behavior selector, NOT the actor's numbered name.
+  ;; Extracted VOCA records give extra-id=1 to Lid 3; Lids 1/2/4/5 lack it.
+  (let ((name (res-lump-struct (-> this entity) 'name string)))
+    (cond ((not name) 0)
+          ((string= name "vol-stone-lid-1") 1)
+          ((string= name "vol-stone-lid-2") 2)
+          ((string= name "vol-stone-lid-3") 3)
+          ((string= name "vol-stone-lid-4") 4)
+          ((string= name "vol-stone-lid-5") 5)
+          ((string= name "vol-stone-lid-6") 6)
+          (else 0))))
+
 (defun hero-vol-stone-lid-extra-id ((this vol-stone-lid))
+  ;; Keep existing puzzle callers, but resolve identity from entity names.
   (if (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
-      (res-lump-value (-> this entity) 'extra-id uint :time -1000000000.0)
-      0
-      )
-  )
+      (vol-stone-lid-number this)
+      0))
 
 (defun vol-stone-lid-rider-tilt? ((this vol-stone-lid))
   (let ((extra-id (res-lump-value (-> this entity) 'extra-id uint :time -1000000000.0)))
@@ -965,6 +1006,15 @@
     )
   :trans (behavior ()
     (local-vars (a0-3 process))
+    (when (and *hero-vol-lids-active?*
+               (or (= (hero-vol-stone-lid-extra-id self) 2)
+                   (= (hero-vol-stone-lid-extra-id self) 4))
+               (-> self hole))
+      (let ((vent (-> (-> self hole) extra process)))
+        (when (and vent (not (send-event vent 'active?)))
+          (format #t "[vol-lid-puzzle] reopening latched lid ~d vent~%"
+                  (hero-vol-stone-lid-extra-id self))
+          (send-event vent 'hero-puzzle-open))))
     (if (not (or (or (not *target*) (or (< (+ 4096.0 (-> self info extra idle-distance))
                                            (vector-vector-distance (-> self root trans) (-> *target* control trans))
                                            )
@@ -1080,12 +1130,10 @@
   )
 
 (defun hero-volcano-darkeco-remove-stone-lid? ((lid vol-stone-lid))
-  (and (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
-       (string= (-> lid name) "vol-stone-lid-2")
-       (task-node-closed? (game-task-node volcano-darkeco-introduction))
-       (not (task-node-closed? (game-task-node volcano-darkeco-resolution)))
-       )
-  )
+  ;; Retire the earlier mission-specific Lid 2 removal. The Hero puzzle needs
+  ;; Lids 2/4/5 present to cover all three linked vents before it can latch.
+  ;; Returning false also releases an already hidden lid on its next transition.
+  #f)
 
 (defstate hero-disabled (vol-stone-lid)
   :virtual #t
@@ -1117,6 +1165,11 @@
   )
 
 (defmethod apply-gravity! ((this vol-stone-lid) (arg0 float))
+  (when (and (= (hero-vol-stone-lid-extra-id this) 1) (not *vol-stone-lid-1-force-logged?*))
+    (set! *vol-stone-lid-1-force-logged?* #t)
+    (format #t "[vol-lid-identity] lid 1 force path: physics=~A mass=~f lift-scale=~f vent-norm=~f~%"
+      (logtest? (-> this rbody flags) (rigid-body-flag enable-physics))
+      (-> this rbody info mass) *vol-stone-lid-1-steam-lift-scale* (-> this hole-sync-norm)))
   (let* ((hero-extra-id (hero-vol-stone-lid-extra-id this))
          (hero-lid-2? (and *hero-vol-lids-active?* (= hero-extra-id 2)))
          (hero-lid-4? (and *hero-vol-lids-active?* (= hero-extra-id 4)))
@@ -1128,7 +1181,19 @@
             )
       (set! (-> s4-0 x) 0.0)
       (set! (-> s4-0 y) (* (-> this rbody info mass)
-                           (+ 81920.0 (-> *vol-stone-lid-rigid-body-constants* extra gravity))
+                           ;; Balance gravity first, then scale the excess lifting force.
+                           ;; Scaling the whole force made <=80% unable to overcome gravity.
+                           (+ (-> *vol-stone-lid-rigid-body-constants* extra gravity)
+                              (* 81920.0
+                                 (cond
+                                   ((= (hero-vol-stone-lid-extra-id this) 1)
+                                    *vol-stone-lid-1-steam-lift-scale*)
+                                   ((and (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+                                         (-> this hole)
+                                         (let ((name (res-lump-struct (-> this hole) 'name string)))
+                                           (and name (string= name "spinning-hole-3"))))
+                                    *spinning-hole-3-steam-lift-scale*)
+                                   (else 1.0))))
                            (-> this hole-sync-norm)
                            (lerp-scale 0.0 1.0 (-> this hole-dist-xz) 40960.0 4096.0)
                            (lerp-scale 0.0 1.0 (-> this hole-dist-y) 163840.0 0.0)
@@ -1360,7 +1425,9 @@
   )
 
 (defmethod get-inv-mass ((this vol-stone-lid))
-  (/ 1.0 (lerp-scale 2.0 4.0 (-> this hole-dist-xz) 40960.0 8192.0))
+  (if (= (hero-vol-stone-lid-extra-id this) 1)
+      (-> this info info inv-mass)
+      (/ 1.0 (lerp-scale 2.0 4.0 (-> this hole-dist-xz) 40960.0 8192.0)))
   )
 
 ;; WARN: Return type mismatch symbol vs none.
@@ -1406,7 +1473,10 @@
     (joint-control-channel-group! a0-3 (the-as art-joint-anim (-> this draw art-group data 3)) num-func-identity)
     )
   (transform-post)
-  (alloc-rbody-control! this *vol-stone-lid-rigid-body-constants*)
+  (alloc-rbody-control! this
+    (if (= (hero-vol-stone-lid-extra-id this) 1)
+        *vol-stone-lid-1-rigid-body-constants*
+        *vol-stone-lid-rigid-body-constants*))
   (logior! (-> this skel status) (joint-control-status sync-math))
   (set! (-> this draw shadow-ctrl)
         (new 'process 'shadow-control -8192.0 8192.0 61440.0 (the-as vector #f) (shadow-flags shdf00) 245760.0)
@@ -1416,6 +1486,11 @@
     )
   0
   (set! (-> this hole) (entity-actor-lookup (-> this entity) 'alt-actor 0))
+  (when (= (hero-vol-stone-lid-extra-id this) 1)
+    (set! *vol-stone-lid-1-force-logged?* #f)
+    (format #t "[vol-lid-identity] lid 1 initialized: mass=~f linked-vent=~A~%"
+      (-> this rbody info mass)
+      (if (-> this hole) (res-lump-struct (-> this hole) 'name string) #f)))
   (when (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
     (let ((extra-id (hero-vol-stone-lid-extra-id this)))
       (cond

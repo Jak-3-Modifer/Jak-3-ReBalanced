@@ -504,7 +504,13 @@
   )
 
 (defmethod v-toad-method-203 ((this v-toad) (arg0 vehicle-wheel-state) (arg1 vehicle-wheel-info))
-  (let ((gp-0 (new 'stack-no-clear 'wvehicle-physics-work)))
+  (let ((gp-0 (new 'stack-no-clear 'wvehicle-physics-work))
+        (camber-half-angle (-> arg1 camber)) (wheel-yaw (-> arg0 steer-angle)))
+    ;; Toad's front suspension has a dedicated drawable callback. Keep its geometry
+    ;; while applying the same mirrored tuning offsets used by the common wheels.
+    (when (wvehicle-garage-active-for? this)
+      (-! camber-half-angle (* 91.022225 (v-turtle-garage-tire-setting this arg1 1)))
+      (-! wheel-yaw (* 182.04445 (-> arg0 x-scale) (v-turtle-garage-tire-setting this arg1 2))))
     (set-vector! (-> gp-0 p-body) 1.0 0.0 0.0 1.0)
     (set-vector! (-> gp-0 axis) 0.0 1.0 0.0 1.0)
     (quaternion-copy! (the-as quaternion (-> gp-0 world-normal)) (-> this root quat))
@@ -550,8 +556,8 @@
     (set! (-> arg0 sin-susp-ang) (fmax -1.0 (fmin 1.0 (/ (- (-> gp-0 wsphere x)) (-> gp-0 wsphere z)))))
     (set! (-> arg0 cos-susp-ang) (sqrtf (- 1.0 (square (-> arg0 sin-susp-ang)))))
     (quaternion-identity! (the-as quaternion (-> gp-0 local-pos)))
-    (set! (-> gp-0 local-pos z) (* (sin (-> arg1 camber)) (-> arg0 x-scale)))
-    (set! (-> gp-0 local-pos w) (cos (-> arg1 camber)))
+    (set! (-> gp-0 local-pos z) (* (sin camber-half-angle) (-> arg0 x-scale)))
+    (set! (-> gp-0 local-pos w) (cos camber-half-angle))
     (when (logtest? (-> arg1 flags) (vehicle-wheel-flag vwf5))
       (quaternion-set!
         (the-as quaternion (-> gp-0 force))
@@ -578,7 +584,7 @@
       (* (-> arg1 steer-arm-length) (-> arg0 x-scale))
       )
     (vector-matrix*! (-> gp-0 ground-normal-sum) (-> gp-0 dir) (-> gp-0 mat))
-    (quaternion-vector-angle! (the-as quaternion (-> gp-0 world-pos)) (-> gp-0 axis) (-> arg0 steer-angle))
+    (quaternion-vector-angle! (the-as quaternion (-> gp-0 world-pos)) (-> gp-0 axis) wheel-yaw)
     (quaternion-vector-angle! (the-as quaternion (-> gp-0 velocity)) (-> gp-0 p-body) (-> arg0 angle))
     (quaternion*!
       (the-as quaternion (-> gp-0 force))

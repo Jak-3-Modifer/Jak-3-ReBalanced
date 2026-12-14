@@ -1946,6 +1946,8 @@
   )
 
 ;; WARN: disable def twice: 66. This may happen when a cond (no else) is nested inside of another conditional, but it should be rare.
+(define-extern arm-arena-fight-1-dark-jak-hint! (function none))
+
 (defmethod taskman-event-handler ((this task-manager-arena-fight-base) (arg0 process) (arg1 int) (arg2 symbol) (arg3 event-message-block))
   (case arg2
     (('killed)
@@ -1955,6 +1957,9 @@
            (set! (-> this marauder s4-0 handle) (the-as handle #f))
            (set! (-> this last-count) (-> this count))
            (+! (-> this count) -1)
+           (when (and (zero? (-> this count))
+                      (= (-> this node-info task) (game-task arena-fight-1)))
+             (arm-arena-fight-1-dark-jak-hint!))
            (+! (-> this crowd-intensity) 10.0)
            (if *crowd-manager*
                (send-event (ppointer->process *crowd-manager*) 'intensity #x3f800000)
@@ -2382,6 +2387,9 @@
     )
   )
 
+(define *arena-fight-1-throne-center*
+  (new 'static 'vector :x 9527214.0 :y 196812.8 :z -1693368.4 :w 1.0))
+
 (defstate throne (task-manager-arena-fight)
   :virtual #t
   :parent (task-manager-arena-fight active)
@@ -2418,7 +2426,7 @@
     )
   :code (behavior ()
     (remove-setting! 'music)
-    (let ((gp-0 (new 'static 'vector :x 9527214.0 :y 196812.8 :z -1693368.4 :w 1.0)))
+    (let ((gp-0 *arena-fight-1-throne-center*))
       (until (< (vector-vector-distance gp-0 (target-pos 0)) 12288.0)
         (persist-with-delay *setting-control* 'gun (seconds 0.1) 'gun #f 0.0 0)
         (persist-with-delay *setting-control* 'board (seconds 0.1) 'board #f 0.0 0)
@@ -3450,6 +3458,19 @@
   )
 
 ;; WARN: Return type mismatch object vs none.
+(defmethod on-fail ((this task-manager-arena-fight-2) (reason symbol))
+  (if (and (or (= reason 'fail) (= reason 'death))
+           (= (-> this node-info task) (game-task arena-fight-2))
+           (logtest? (-> *game-info* secrets) (game-secrets hero-mode)))
+      ;; Both challenge failure and death wait for the native failed-screen
+      ;; choice: Cross retries the fight; Triangle leaves for the entrance.
+      (new 'static 'resetter-params
+        :message (resetter-message mission-fail-or-retry)
+        :flags (resetter-flag text-message no-audio no-slow-down)
+        :fail (new 'static 'resetter-spec :continue "wasstada-entrance" :reset-mode 'life :execute #f)
+        :retry (new 'static 'resetter-spec :continue "wasstada-fight-3" :reset-mode 'try :execute #f))
+      ((method-of-type task-manager on-fail) this reason)))
+
 (defmethod set-time-limit ((this task-manager-arena-fight-2))
   (when (and (= (-> this node-info task) (game-task arena-fight-2))
              (logtest? (-> *game-info* secrets) (game-secrets hero-mode)))

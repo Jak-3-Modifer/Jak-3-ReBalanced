@@ -222,56 +222,794 @@
 (define *hero-npc-shop-info* (new 'static 'hero-npc-shop-info))
 (define *hero-burning-bush-trader-price* (the-as uint 0))
 (define *hero-fruit-shop-info* (new 'static 'hero-fruit-shop-info))
+
+;; Radar keeps complete handles, never raw actor/level pointers. Dead contacts
+;; are reclaimed on registration; no extra actors or per-frame allocations.
+(define *hero-active-radar-handles* (new 'static 'array handle 256))
+(define *hero-active-radar-kinds* (new 'static 'array int 256))
+(define *hero-active-radar-driver-storage* (new 'static 'array handle 1))
+(define *hero-active-radar-driver-frame* (the-as time-frame -1))
+(dotimes (i 256) (set! (-> *hero-active-radar-handles* i) (the-as handle #f)))
+(set! (-> *hero-active-radar-driver-storage* 0) (the-as handle #f))
+
+(defun hero-active-radar-track! ((actor process) (kind int))
+  ;; Kind 0: Marauder. Kinds 1-4: artifact A-D, including native race pickups.
+  (when (and actor (>= kind 0) (<= kind 4))
+    (let ((slot -1) (found? #f) (handle (process->handle actor)))
+      (dotimes (i 256)
+        (when (= (-> *hero-active-radar-handles* i) handle) (set! found? #t))
+        (when (= slot -1)
+          (let ((contact (handle->process (-> *hero-active-radar-handles* i))))
+            (when (or (not contact) (zero? contact)) (set! slot i)))))
+      (when (and (not found?) (>= slot 0))
+        (set! (-> *hero-active-radar-handles* slot) handle)
+        (set! (-> *hero-active-radar-kinds* slot) kind))))
+  (none))
+
+(defun hero-active-radar-driver! ((driver handle) (equipped? symbol))
+  (set! (-> *hero-active-radar-driver-storage* 0) (if equipped? driver (the-as handle #f)))
+  (set! *hero-active-radar-driver-frame* (-> *display* base-clock frame-counter))
+  (none))
+
+(defun hero-active-radar-on? ()
+  (if (and *target* (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+           (focus-test? *target* pilot-riding)
+           (>= *hero-active-radar-driver-frame* 0)
+           (<= (- (-> *display* base-clock frame-counter) *hero-active-radar-driver-frame*) 2)
+           (let ((driver (handle->process (-> *hero-active-radar-driver-storage* 0)))) (and driver (nonzero? driver)))) #t #f))
+
+;; Kleiver's stock is transient. Only the purchased extra-gear counts are saved.
+(define *hero-kleiver-extra-gears* (new 'static 'array int 11))
+(define *hero-kleiver-food-prices* (new 'static 'array int 6))
+(define *hero-kleiver-food-stock* (new 'static 'array int 6))
+(define *hero-kleiver-food-ready?* #f)
+
+(defun hero-kleiver-vehicle-index ((vehicle int))
+  (case vehicle
+    (((vehicle-type-u8 v-turtle)) 0) (((vehicle-type-u8 v-snake)) 1)
+    (((vehicle-type-u8 v-scorpion)) 2) (((vehicle-type-u8 v-toad)) 3)
+    (((vehicle-type-u8 v-fox)) 4) (((vehicle-type-u8 v-rhino)) 5)
+    (((vehicle-type-u8 v-mirage)) 6) (((vehicle-type-u8 v-x-ride)) 7)
+    (((vehicle-type-u8 v-marauder)) 8) (((vehicle-type-u8 v-faccar)) 9)
+    (((vehicle-type-u8 v-catapult)) 10) (else -1)))
+
+(defun hero-kleiver-stock-gears ((car int))
+  ;; Verified upstream 4172dfe7: counts exclude the reverse slot.
+  (if (and (>= car 0) (< car 11)) (if (= car 2) 3 4) 0))
+
+(defun hero-kleiver-max-gears ((car int))
+  ;; Preserve the pre-shop maximums; do not invent gears for stock-only cars.
+  (case car ((0) 6) ((1) 10) ((2) 7) ((3 5) 8) ((4) 5) ((6) 9)
+    (else (hero-kleiver-stock-gears car))))
+
+(defun hero-kleiver-gears ((car int))
+  (if (and (>= car 0) (< car 11))
+      (+ (hero-kleiver-stock-gears car)
+         (max 0 (min (-> *hero-kleiver-extra-gears* car)
+                     (- (hero-kleiver-max-gears car) (hero-kleiver-stock-gears car)))))
+      0))
+
+(defun hero-kleiver-pay! ((cost int))
+  (if (and (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+           (>= (-> *game-info* skill) (the float cost)))
+      (begin (give *game-info* 'skill (- (the float cost)) (the-as handle #f)) #t)
+      #f))
+
+(defun hero-kleiver-buy-gear! ((car int))
+  (if (and (>= car 0) (< car 11)
+           (< (hero-kleiver-gears car) (hero-kleiver-max-gears car))
+           (hero-kleiver-pay! 25))
+      (begin (+! (-> *hero-kleiver-extra-gears* car) 1) #t)
+      #f))
+
+(defun hero-kleiver-ensure-food! ()
+  (unless *hero-kleiver-food-ready?*
+    (dotimes (food 6)
+      (set! (-> *hero-kleiver-food-prices* food) (rand-vu-int-range 25 50))
+      (set! (-> *hero-kleiver-food-stock* food) (rand-vu-int-range 1 5)))
+    (set! *hero-kleiver-food-ready?* #t))
+  (none))
+
+(defun hero-kleiver-buy-food! ((food int))
+  (if (and (>= food 0) (< food 6) *hero-kleiver-food-ready?*
+           (> (-> *hero-kleiver-food-stock* food) 0)
+           (< (-> *hero-fruit-shop-info* owned food) #xffffffff)
+           (hero-kleiver-pay! (-> *hero-kleiver-food-prices* food)))
+      (begin (-! (-> *hero-kleiver-food-stock* food) 1)
+             (+! (-> *hero-fruit-shop-info* owned food) 1) #t)
+      #f))
+
+(defun hero-kleiver-artifact-price ((tier int) (buy? symbol))
+  (case tier ((0) (if buy? 15 5)) ((1) (if buy? 25 12))
+    ((2) (if buy? 100 20)) (else 0)))
+
+(defun hero-kleiver-trade-artifact! ((tier int) (buy? symbol))
+  (if (and (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+           (>= tier 0) (< tier 3))
+      (if buy?
+          (if (and (< (-> *game-info* hero-artifacts tier) #xffffffff)
+                   (hero-kleiver-pay! (hero-kleiver-artifact-price tier #t)))
+              (begin (+! (-> *game-info* hero-artifacts tier) 1) #t) #f)
+          (if (> (-> *game-info* hero-artifacts tier) 0)
+              (begin (-! (-> *game-info* hero-artifacts tier) 1)
+                     (give *game-info* 'skill (the float (hero-kleiver-artifact-price tier #f)) (the-as handle #f)) #t)
+              #f))
+      #f))
 (define *hero-food-inventory-selection* 0)
-(define *hero-food-pending-consume* -1)
+;; Session profile lives in GAME, independently of streamed vehicle processes.
+(define *v-turtle-garage-applied*
+  (new 'static 'v-turtle-garage-suspension :front-spring 0.6 :rear-spring 0.7
+       :front-compression-damping 0.4 :rebound-damping 0.0 :ride-height 0.0
+       :rear-compression-damping 0.4))
+(define *v-turtle-garage-draft*
+  (new 'static 'v-turtle-garage-suspension :front-spring 0.6 :rear-spring 0.7
+       :front-compression-damping 0.4 :rebound-damping 0.0 :ride-height 0.0
+       :rear-compression-damping 0.4))
+;; PSI is a prototype reference pressure; the stock engine has no pressure data.
+(define *v-turtle-garage-tires-applied*
+  (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 32.0
+       :front-camber 0.0 :rear-camber 0.0 :front-toe 0.0 :rear-toe 0.0))
+(define *v-turtle-garage-tires-draft*
+  (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 32.0
+       :front-camber 0.0 :rear-camber 0.0 :front-toe 0.0 :rear-toe 0.0))
+(define *v-turtle-garage-transmission-applied*
+  (new 'static 'v-turtle-garage-transmission :final-drive 9.0
+       :first 3.375 :second 2.25 :third 1.5 :fourth 1.0))
+(define *v-turtle-garage-transmission-draft*
+  (new 'static 'v-turtle-garage-transmission :final-drive 9.0
+       :first 3.375 :second 2.25 :third 1.5 :fourth 1.0))
+(define *v-turtle-garage-auto-shift-applied*
+  (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 4500.0 :downshift-rpm 2500.0 :response 100.0))
+(define *v-turtle-garage-auto-shift-draft*
+  (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 4500.0 :downshift-rpm 2500.0 :response 100.0))
+(define *v-turtle-garage-open?* #f)
+(define *v-turtle-garage-brakes-applied*
+  (new 'static 'v-turtle-garage-brakes :front-bias 53.333332 :front-torque 100.0
+       :rear-torque 100.0 :pedal-response 1 :abs-mode 0 :handbrake-strength 100.0))
+(define *v-turtle-garage-brakes-draft*
+  (new 'static 'v-turtle-garage-brakes :front-bias 53.333332 :front-torque 100.0
+       :rear-torque 100.0 :pedal-response 1 :abs-mode 0 :handbrake-strength 100.0))
+(define *v-turtle-garage-engine-applied*
+  (new 'static 'v-turtle-garage-engine :max-rpm 6000.0 :idle-rpm 900.0
+       :peak-torque-rpm 3200.0 :powerband-width 4000.0 :inertia 8192.0
+       :drag 0.2 :throttle-response 8.0))
+(define *v-turtle-garage-engine-draft*
+  (new 'static 'v-turtle-garage-engine :max-rpm 6000.0 :idle-rpm 900.0
+       :peak-torque-rpm 3200.0 :powerband-width 4000.0 :inertia 8192.0
+       :drag 0.2 :throttle-response 8.0))
+;; Garage V2 preset definitions and Custom storage are independent GAME objects.
+;; Built-ins and stock are read-only sources. No save layout is changed.
+(define *v-turtle-garage-stock-profile* (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.6 :rear-spring 0.7 :front-compression-damping 0.4 :rear-compression-damping 0.4 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6000.0 :idle-rpm 900.0 :peak-torque-rpm 3200.0 :powerband-width 4000.0 :inertia 8192.0 :drag 0.2 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 53.333332 :front-torque 100.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 0 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 32.0 :front-camber 0.0 :rear-camber 0.0 :front-toe 0.0 :rear-toe 0.0)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 9.0 :first 3.375 :second 2.25 :third 1.5 :fourth 1.0)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 4500.0 :downshift-rpm 2500.0 :response 100.0)))
+(define *v-turtle-garage-custom-profile* (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.6 :rear-spring 0.7 :front-compression-damping 0.4 :rear-compression-damping 0.4 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6000.0 :idle-rpm 900.0 :peak-torque-rpm 3200.0 :powerband-width 4000.0 :inertia 8192.0 :drag 0.2 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 53.333332 :front-torque 100.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 0 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 32.0 :front-camber 0.0 :rear-camber 0.0 :front-toe 0.0 :rear-toe 0.0)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 9.0 :first 3.375 :second 2.25 :third 1.5 :fourth 1.0)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 4500.0 :downshift-rpm 2500.0 :response 100.0)))
+(define *v-turtle-garage-presets* (new 'static 'boxed-array :type v-turtle-garage-profile
+  ;; OFF-ROAD: nearest existing menu steps; see docs/v-turtle-garage-v2-presets.md.
+  (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.55 :rear-spring 0.65 :front-compression-damping 0.3 :rear-compression-damping 0.3 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 5800.0 :idle-rpm 900.0 :peak-torque-rpm 2800.0 :powerband-width 4500.0 :inertia 8704.0 :drag 0.22 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 62.0 :front-torque 90.0 :rear-torque 90.0 :pedal-response 1 :abs-mode 1 :handbrake-strength 90.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 24.0 :rear-psi 24.0 :front-camber -0.3 :rear-camber -0.2 :front-toe 0.05 :rear-toe 0.15)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 10.25 :first 3.8 :second 2.5 :third 1.7 :fourth 1.1)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 4200.0 :downshift-rpm 2400.0 :response 100.0))
+  ;; SPORT: nearest existing menu steps; see docs/v-turtle-garage-v2-presets.md.
+  (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.7 :rear-spring 0.75 :front-compression-damping 0.45 :rear-compression-damping 0.4 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6600.0 :idle-rpm 950.0 :peak-torque-rpm 3800.0 :powerband-width 3750.0 :inertia 7168.0 :drag 0.2 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 65.0 :front-torque 105.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 2 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 32.0 :front-camber -1.5 :rear-camber -1.0 :front-toe -0.05 :rear-toe 0.1)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 8.5 :first 3.375 :second 2.25 :third 1.5 :fourth 1.0)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5400.0 :downshift-rpm 3000.0 :response 100.0))
+  ;; TOUGE: nearest existing menu steps; see docs/v-turtle-garage-v2-presets.md.
+  (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.7 :rear-spring 0.8 :front-compression-damping 0.45 :rear-compression-damping 0.45 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6800.0 :idle-rpm 1000.0 :peak-torque-rpm 3700.0 :powerband-width 3750.0 :inertia 7168.0 :drag 0.2 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 65.0 :front-torque 110.0 :rear-torque 105.0 :pedal-response 1 :abs-mode 2 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 32.0 :front-camber -2.0 :rear-camber -1.2 :front-toe -0.1 :rear-toe 0.15)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 9.25 :first 3.375 :second 2.4 :third 1.65 :fourth 1.1)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5800.0 :downshift-rpm 3250.0 :response 100.0))
+  ;; TOP SPEED: nearest existing menu steps; see docs/v-turtle-garage-v2-presets.md.
+  (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.7 :rear-spring 0.75 :front-compression-damping 0.45 :rear-compression-damping 0.45 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 7000.0 :idle-rpm 1000.0 :peak-torque-rpm 4400.0 :powerband-width 4250.0 :inertia 7168.0 :drag 0.18 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 67.0 :front-torque 115.0 :rear-torque 105.0 :pedal-response 1 :abs-mode 3 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 32.0 :front-camber -0.8 :rear-camber -0.5 :front-toe 0.05 :rear-toe 0.15)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 7.0 :first 3.1 :second 2.1 :third 1.4 :fourth 0.85)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5800.0 :downshift-rpm 3250.0 :response 100.0))))
+(define *v-turtle-garage-applied-profile* (new 'static 'v-turtle-garage-profile))
+(set! (-> *v-turtle-garage-applied-profile* suspension) *v-turtle-garage-applied*)
+(set! (-> *v-turtle-garage-applied-profile* engine) *v-turtle-garage-engine-applied*)
+(set! (-> *v-turtle-garage-applied-profile* brakes) *v-turtle-garage-brakes-applied*)
+(set! (-> *v-turtle-garage-applied-profile* tires) *v-turtle-garage-tires-applied*)
+(set! (-> *v-turtle-garage-applied-profile* transmission) *v-turtle-garage-transmission-applied*)
+(set! (-> *v-turtle-garage-applied-profile* automatic) *v-turtle-garage-auto-shift-applied*)
+(define *v-turtle-garage-draft-profile* (new 'static 'v-turtle-garage-profile))
+(set! (-> *v-turtle-garage-draft-profile* suspension) *v-turtle-garage-draft*)
+(set! (-> *v-turtle-garage-draft-profile* engine) *v-turtle-garage-engine-draft*)
+(set! (-> *v-turtle-garage-draft-profile* brakes) *v-turtle-garage-brakes-draft*)
+(set! (-> *v-turtle-garage-draft-profile* tires) *v-turtle-garage-tires-draft*)
+(set! (-> *v-turtle-garage-draft-profile* transmission) *v-turtle-garage-transmission-draft*)
+(set! (-> *v-turtle-garage-draft-profile* automatic) *v-turtle-garage-auto-shift-draft*)
+;; -2 = stock, -1 = modified, 0..3 = built-ins, 4 = saved Custom.
+(define *v-turtle-garage-active-preset* -2)
+(define *v-turtle-garage-draft-preset* -2)
+(define *v-turtle-garage-custom-saved?* #f)
+;; Mirage built-ins append IDs 5/6; ID 4 remains the saved Custom slot.
+(define *v-mirage-garage-presets* (new 'static 'boxed-array :type v-turtle-garage-profile
+  (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.55 :rear-spring 0.50 :front-compression-damping 0.25 :rear-compression-damping 0.25 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 7500.0 :idle-rpm 950.0 :peak-torque-rpm 3500.0 :powerband-width 4250.0 :inertia 15360.0 :drag 0.20 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 63.0 :front-torque 100.0 :rear-torque 95.0 :pedal-response 1 :abs-mode 1 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 27.0 :rear-psi 27.0 :front-camber -0.5 :rear-camber -0.3 :front-toe 0.0 :rear-toe 0.15)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 13.0 :first 3.5 :second 2.4 :third 1.65 :fourth 1.1)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5800.0 :downshift-rpm 3250.0 :response 100.0))
+  (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.60 :rear-spring 0.55 :front-compression-damping 0.30 :rear-compression-damping 0.35 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 7500.0 :idle-rpm 900.0 :peak-torque-rpm 3300.0 :powerband-width 4500.0 :inertia 17408.0 :drag 0.20 :throttle-response 6.5)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 67.0 :front-torque 100.0 :rear-torque 95.0 :pedal-response 1 :abs-mode 3 :handbrake-strength 90.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 30.0 :front-camber -0.5 :rear-camber -0.3 :front-toe 0.05 :rear-toe 0.20)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 11.5 :first 3.1 :second 2.1 :third 1.45 :fourth 1.0)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 4900.0 :downshift-rpm 2700.0 :response 100.0))
+  ;; STABILITY appends ID 7; earlier preset records and Custom are unchanged.
+  (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.55 :rear-spring 0.50 :front-compression-damping 0.30 :rear-compression-damping 0.25 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 7500.0 :idle-rpm 900.0 :peak-torque-rpm 3500.0 :powerband-width 4500.0 :inertia 17408.0 :drag 0.20 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 68.0 :front-torque 100.0 :rear-torque 90.0 :pedal-response 1 :abs-mode 3 :handbrake-strength 90.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 30.0 :front-camber -0.5 :rear-camber -0.3 :front-toe 0.05 :rear-toe 0.20)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 11.0 :first 3.0 :second 2.05 :third 1.4 :fourth 1.0)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 4900.0 :downshift-rpm 2700.0 :response 100.0))
+  ;; PLAYFUL appends ID 8; no earlier profile is replaced.
+  (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.60 :rear-spring 0.55 :front-compression-damping 0.30 :rear-compression-damping 0.35 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 7500.0 :idle-rpm 950.0 :peak-torque-rpm 3600.0 :powerband-width 4250.0 :inertia 14848.0 :drag 0.18 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 63.0 :front-torque 105.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 1 :handbrake-strength 115.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 36.0 :front-camber -1.5 :rear-camber -0.5 :front-toe -0.10 :rear-toe 0.05)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 13.0 :first 3.375 :second 2.4 :third 1.65 :fourth 1.0)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5800.0 :downshift-rpm 3250.0 :response 100.0))))
+;; Mirage V2 starts on its own unchanged stock setup; no Turtle preset data.
+(define *v-mirage-garage-applied-profile* (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.6 :rear-spring 0.5 :front-compression-damping 0.3 :rear-compression-damping 0.3 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 7500.0 :idle-rpm 900.0 :peak-torque-rpm 3800.0 :powerband-width 4100.0 :inertia 16384.0 :drag 0.2 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 57.692307 :front-torque 100.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 0 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 32.0 :front-camber 0.0 :rear-camber 0.0 :front-toe 0.0 :rear-toe 0.0)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 12.5 :first 3.375 :second 2.25 :third 1.5 :fourth 1.0)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5500.0 :downshift-rpm 3200.0 :response 100.0)))
+(define *v-mirage-garage-draft-profile* (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.6 :rear-spring 0.5 :front-compression-damping 0.3 :rear-compression-damping 0.3 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 7500.0 :idle-rpm 900.0 :peak-torque-rpm 3800.0 :powerband-width 4100.0 :inertia 16384.0 :drag 0.2 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 57.692307 :front-torque 100.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 0 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 32.0 :front-camber 0.0 :rear-camber 0.0 :front-toe 0.0 :rear-toe 0.0)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 12.5 :first 3.375 :second 2.25 :third 1.5 :fourth 1.0)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5500.0 :downshift-rpm 3200.0 :response 100.0)))
+(define *v-mirage-garage-stock-profile* (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.6 :rear-spring 0.5 :front-compression-damping 0.3 :rear-compression-damping 0.3 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 7500.0 :idle-rpm 900.0 :peak-torque-rpm 3800.0 :powerband-width 4100.0 :inertia 16384.0 :drag 0.2 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 57.692307 :front-torque 100.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 0 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 32.0 :front-camber 0.0 :rear-camber 0.0 :front-toe 0.0 :rear-toe 0.0)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 12.5 :first 3.375 :second 2.25 :third 1.5 :fourth 1.0)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5500.0 :downshift-rpm 3200.0 :response 100.0)))
+(define *v-mirage-garage-custom-profile* (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.6 :rear-spring 0.5 :front-compression-damping 0.3 :rear-compression-damping 0.3 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 7500.0 :idle-rpm 900.0 :peak-torque-rpm 3800.0 :powerband-width 4100.0 :inertia 16384.0 :drag 0.2 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 57.692307 :front-torque 100.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 0 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 32.0 :front-camber 0.0 :rear-camber 0.0 :front-toe 0.0 :rear-toe 0.0)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 12.5 :first 3.375 :second 2.25 :third 1.5 :fourth 1.0)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5500.0 :downshift-rpm 3200.0 :response 100.0)))
+(define *v-mirage-garage-enabled?* #f)
+(define *v-mirage-garage-engine-enabled?* #f)
+(define *v-mirage-garage-brakes-enabled?* #f)
+(define *v-mirage-garage-custom-saved?* #f)
+(define *v-mirage-garage-open?* #f)
+(define *v-mirage-tuning-menu-open?* #f)
+(define *v-mirage-garage-active-preset* -2)
+(define *v-mirage-garage-draft-preset* -2)
+(define *v-mirage-garage-applied* (-> *v-mirage-garage-applied-profile* suspension))
+(define *v-mirage-garage-engine-applied* (-> *v-mirage-garage-applied-profile* engine))
+(define *v-mirage-garage-brakes-applied* (-> *v-mirage-garage-applied-profile* brakes))
+(define *v-mirage-garage-tires-applied* (-> *v-mirage-garage-applied-profile* tires))
+(define *v-mirage-garage-transmission-applied* (-> *v-mirage-garage-applied-profile* transmission))
+(define *v-mirage-garage-auto-shift-applied* (-> *v-mirage-garage-applied-profile* automatic))
+(define *v-mirage-garage-draft* (-> *v-mirage-garage-draft-profile* suspension))
+(define *v-mirage-garage-engine-draft* (-> *v-mirage-garage-draft-profile* engine))
+(define *v-mirage-garage-brakes-draft* (-> *v-mirage-garage-draft-profile* brakes))
+(define *v-mirage-garage-tires-draft* (-> *v-mirage-garage-draft-profile* tires))
+(define *v-mirage-garage-transmission-draft* (-> *v-mirage-garage-draft-profile* transmission))
+(define *v-mirage-garage-auto-shift-draft* (-> *v-mirage-garage-draft-profile* automatic))
+;; SIX-CAR GARAGE REGISTRATION START
+(define *v-snake-garage-bank*
+  (new 'static 'v-car-garage-bank :label "V-SNAKE" :vehicle (vehicle-type-u8 v-snake) :native-gears 5
+    :applied (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.6 :rear-spring 0.5 :front-compression-damping 0.3 :rear-compression-damping 0.3 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6500.0 :idle-rpm 900.0 :peak-torque-rpm 3800.0 :powerband-width 4000.0 :inertia 16384.0 :drag 0.2 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 55.55555555555556 :front-torque 100.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 0 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 32.0 :front-camber 0.0 :rear-camber 0.0 :front-toe 0.0 :rear-toe 0.0)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 16.0 :first 2.8 :second 1.9 :third 1.35 :fourth 1.0)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5500.0 :downshift-rpm 3200.0 :response 100.0))
+    :draft (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.6 :rear-spring 0.5 :front-compression-damping 0.3 :rear-compression-damping 0.3 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6500.0 :idle-rpm 900.0 :peak-torque-rpm 3800.0 :powerband-width 4000.0 :inertia 16384.0 :drag 0.2 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 55.55555555555556 :front-torque 100.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 0 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 32.0 :front-camber 0.0 :rear-camber 0.0 :front-toe 0.0 :rear-toe 0.0)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 16.0 :first 2.8 :second 1.9 :third 1.35 :fourth 1.0)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5500.0 :downshift-rpm 3200.0 :response 100.0))
+    :stock (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.6 :rear-spring 0.5 :front-compression-damping 0.3 :rear-compression-damping 0.3 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6500.0 :idle-rpm 900.0 :peak-torque-rpm 3800.0 :powerband-width 4000.0 :inertia 16384.0 :drag 0.2 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 55.55555555555556 :front-torque 100.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 0 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 32.0 :front-camber 0.0 :rear-camber 0.0 :front-toe 0.0 :rear-toe 0.0)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 16.0 :first 2.8 :second 1.9 :third 1.35 :fourth 1.0)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5500.0 :downshift-rpm 3200.0 :response 100.0))
+    :custom (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.6 :rear-spring 0.5 :front-compression-damping 0.3 :rear-compression-damping 0.3 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6500.0 :idle-rpm 900.0 :peak-torque-rpm 3800.0 :powerband-width 4000.0 :inertia 16384.0 :drag 0.2 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 55.55555555555556 :front-torque 100.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 0 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 32.0 :front-camber 0.0 :rear-camber 0.0 :front-toe 0.0 :rear-toe 0.0)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 16.0 :first 2.8 :second 1.9 :third 1.35 :fourth 1.0)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5500.0 :downshift-rpm 3200.0 :response 100.0))
+    :presets (new 'static 'boxed-array :type v-turtle-garage-profile
+      (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.54 :rear-spring 0.45 :front-compression-damping 0.24 :rear-compression-damping 0.24 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6500.0 :idle-rpm 900.0 :peak-torque-rpm 3400.0 :powerband-width 4400.0 :inertia 18022.4 :drag 0.2 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 58.55555555555556 :front-torque 90.0 :rear-torque 90.0 :pedal-response 1 :abs-mode 1 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 26.0 :rear-psi 26.0 :front-camber -0.3 :rear-camber -0.2 :front-toe 0.0 :rear-toe 0.15)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 17.275000000000002 :first 2.8 :second 1.9 :third 1.35 :fourth 1.0)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 4950.0 :downshift-rpm 2900.0 :response 100.0))
+      (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.69 :rear-spring 0.55 :front-compression-damping 0.324 :rear-compression-damping 0.324 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6500.0 :idle-rpm 900.0 :peak-torque-rpm 4000.0 :powerband-width 3800.0 :inertia 14745.6 :drag 0.2 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 60.55555555555556 :front-torque 105.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 2 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 32.0 :front-camber -1.0 :rear-camber -0.5 :front-toe -0.05 :rear-toe 0.1)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 15.675 :first 2.8 :second 1.9 :third 1.35 :fourth 1.0)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5800.0 :downshift-rpm 3200.0 :response 100.0))
+      (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.57 :rear-spring 0.475 :front-compression-damping 0.315 :rear-compression-damping 0.3 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6500.0 :idle-rpm 900.0 :peak-torque-rpm 3600.0 :powerband-width 4400.0 :inertia 18022.4 :drag 0.2 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 63.55555555555556 :front-torque 100.0 :rear-torque 90.0 :pedal-response 1 :abs-mode 3 :handbrake-strength 90.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 30.0 :front-camber -0.5 :rear-camber -0.3 :front-toe 0.05 :rear-toe 0.2)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 14.725000000000001 :first 2.8 :second 1.9 :third 1.35 :fourth 1.0)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5200.0 :downshift-rpm 2900.0 :response 100.0))
+      (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.63 :rear-spring 0.55 :front-compression-damping 0.315 :rear-compression-damping 0.33 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6500.0 :idle-rpm 900.0 :peak-torque-rpm 3700.0 :powerband-width 4000.0 :inertia 14745.6 :drag 0.2 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 60.55555555555556 :front-torque 105.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 1 :handbrake-strength 115.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 36.0 :front-camber -1.5 :rear-camber -0.5 :front-toe -0.1 :rear-toe 0.05)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 16.8 :first 2.8 :second 1.9 :third 1.35 :fourth 1.0)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5800.0 :downshift-rpm 3350.0 :response 100.0)))
+    :applied-boost (new 'static 'v-car-garage-boost :strength 0.75 :duration 2.0)
+    :draft-boost (new 'static 'v-car-garage-boost :strength 0.75 :duration 2.0)
+    :stock-boost (new 'static 'v-car-garage-boost :strength 0.75 :duration 2.0)
+    :custom-boost (new 'static 'v-car-garage-boost :strength 0.75 :duration 2.0)
+    :enabled? #f :engine-enabled? #f :brakes-enabled? #f :boost-enabled? #f :custom-saved? #f :active-id -2 :draft-id -2))
+(define *v-fox-garage-bank*
+  (new 'static 'v-car-garage-bank :label "V-FOX" :vehicle (vehicle-type-u8 v-fox) :native-gears 6
+    :applied (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.6 :rear-spring 0.5 :front-compression-damping 0.3 :rear-compression-damping 0.3 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 7500.0 :idle-rpm 900.0 :peak-torque-rpm 3800.0 :powerband-width 4100.0 :inertia 16384.0 :drag 0.2 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 55.5555567426401 :front-torque 100.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 0 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 32.0 :front-camber 0.0 :rear-camber 0.0 :front-toe 0.0 :rear-toe 0.0)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 11.0 :first 3.375 :second 2.25 :third 1.5 :fourth 1.2)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5500.0 :downshift-rpm 3200.0 :response 100.0))
+    :draft (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.6 :rear-spring 0.5 :front-compression-damping 0.3 :rear-compression-damping 0.3 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 7500.0 :idle-rpm 900.0 :peak-torque-rpm 3800.0 :powerband-width 4100.0 :inertia 16384.0 :drag 0.2 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 55.5555567426401 :front-torque 100.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 0 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 32.0 :front-camber 0.0 :rear-camber 0.0 :front-toe 0.0 :rear-toe 0.0)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 11.0 :first 3.375 :second 2.25 :third 1.5 :fourth 1.2)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5500.0 :downshift-rpm 3200.0 :response 100.0))
+    :stock (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.6 :rear-spring 0.5 :front-compression-damping 0.3 :rear-compression-damping 0.3 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 7500.0 :idle-rpm 900.0 :peak-torque-rpm 3800.0 :powerband-width 4100.0 :inertia 16384.0 :drag 0.2 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 55.5555567426401 :front-torque 100.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 0 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 32.0 :front-camber 0.0 :rear-camber 0.0 :front-toe 0.0 :rear-toe 0.0)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 11.0 :first 3.375 :second 2.25 :third 1.5 :fourth 1.2)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5500.0 :downshift-rpm 3200.0 :response 100.0))
+    :custom (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.6 :rear-spring 0.5 :front-compression-damping 0.3 :rear-compression-damping 0.3 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 7500.0 :idle-rpm 900.0 :peak-torque-rpm 3800.0 :powerband-width 4100.0 :inertia 16384.0 :drag 0.2 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 55.5555567426401 :front-torque 100.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 0 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 32.0 :front-camber 0.0 :rear-camber 0.0 :front-toe 0.0 :rear-toe 0.0)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 11.0 :first 3.375 :second 2.25 :third 1.5 :fourth 1.2)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5500.0 :downshift-rpm 3200.0 :response 100.0))
+    :presets (new 'static 'boxed-array :type v-turtle-garage-profile
+      (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.54 :rear-spring 0.45 :front-compression-damping 0.24 :rear-compression-damping 0.24 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 7500.0 :idle-rpm 900.0 :peak-torque-rpm 3400.0 :powerband-width 4500.0 :inertia 18022.4 :drag 0.2 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 58.5555567426401 :front-torque 90.0 :rear-torque 90.0 :pedal-response 1 :abs-mode 1 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 26.0 :rear-psi 26.0 :front-camber -0.3 :rear-camber -0.2 :front-toe 0.0 :rear-toe 0.15)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 11.875 :first 3.375 :second 2.25 :third 1.5 :fourth 1.2)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 4950.0 :downshift-rpm 2900.0 :response 100.0))
+      (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.69 :rear-spring 0.55 :front-compression-damping 0.324 :rear-compression-damping 0.324 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 7500.0 :idle-rpm 900.0 :peak-torque-rpm 4000.0 :powerband-width 3900.0 :inertia 14745.6 :drag 0.2 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 60.5555567426401 :front-torque 105.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 2 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 32.0 :front-camber -1.0 :rear-camber -0.5 :front-toe -0.05 :rear-toe 0.1)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 10.775 :first 3.375 :second 2.25 :third 1.5 :fourth 1.2)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5800.0 :downshift-rpm 3200.0 :response 100.0))
+      (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.57 :rear-spring 0.475 :front-compression-damping 0.315 :rear-compression-damping 0.3 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 7500.0 :idle-rpm 900.0 :peak-torque-rpm 3600.0 :powerband-width 4500.0 :inertia 18022.4 :drag 0.2 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 63.5555567426401 :front-torque 100.0 :rear-torque 90.0 :pedal-response 1 :abs-mode 3 :handbrake-strength 90.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 30.0 :front-camber -0.5 :rear-camber -0.3 :front-toe 0.05 :rear-toe 0.2)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 10.125 :first 3.375 :second 2.25 :third 1.5 :fourth 1.2)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5200.0 :downshift-rpm 2900.0 :response 100.0))
+      (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.63 :rear-spring 0.55 :front-compression-damping 0.315 :rear-compression-damping 0.33 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 7500.0 :idle-rpm 900.0 :peak-torque-rpm 3700.0 :powerband-width 4100.0 :inertia 14745.6 :drag 0.2 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 60.5555567426401 :front-torque 105.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 1 :handbrake-strength 115.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 36.0 :front-camber -1.5 :rear-camber -0.5 :front-toe -0.1 :rear-toe 0.05)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 11.55 :first 3.375 :second 2.25 :third 1.5 :fourth 1.2)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5800.0 :downshift-rpm 3350.0 :response 100.0)))
+    :applied-boost (new 'static 'v-car-garage-boost :strength 0.9 :duration 2.0)
+    :draft-boost (new 'static 'v-car-garage-boost :strength 0.9 :duration 2.0)
+    :stock-boost (new 'static 'v-car-garage-boost :strength 0.9 :duration 2.0)
+    :custom-boost (new 'static 'v-car-garage-boost :strength 0.9 :duration 2.0)
+    :enabled? #f :engine-enabled? #f :brakes-enabled? #f :boost-enabled? #f :custom-saved? #f :active-id -2 :draft-id -2))
+(define *v-x-ride-garage-bank*
+  (new 'static 'v-car-garage-bank :label "V-X-RIDE" :vehicle (vehicle-type-u8 v-x-ride) :native-gears 5
+    :applied (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.6 :rear-spring 0.5 :front-compression-damping 0.3 :rear-compression-damping 0.3 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6500.0 :idle-rpm 500.0 :peak-torque-rpm 3600.0 :powerband-width 4800.0 :inertia 32768.0 :drag 0.4 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 55.55555555555556 :front-torque 100.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 0 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 32.0 :front-camber 0.0 :rear-camber 0.0 :front-toe 0.0 :rear-toe 0.0)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 10.0 :first 3.375 :second 2.25 :third 1.5 :fourth 1.0)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5500.0 :downshift-rpm 3200.0 :response 100.0))
+    :draft (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.6 :rear-spring 0.5 :front-compression-damping 0.3 :rear-compression-damping 0.3 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6500.0 :idle-rpm 500.0 :peak-torque-rpm 3600.0 :powerband-width 4800.0 :inertia 32768.0 :drag 0.4 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 55.55555555555556 :front-torque 100.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 0 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 32.0 :front-camber 0.0 :rear-camber 0.0 :front-toe 0.0 :rear-toe 0.0)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 10.0 :first 3.375 :second 2.25 :third 1.5 :fourth 1.0)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5500.0 :downshift-rpm 3200.0 :response 100.0))
+    :stock (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.6 :rear-spring 0.5 :front-compression-damping 0.3 :rear-compression-damping 0.3 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6500.0 :idle-rpm 500.0 :peak-torque-rpm 3600.0 :powerband-width 4800.0 :inertia 32768.0 :drag 0.4 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 55.55555555555556 :front-torque 100.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 0 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 32.0 :front-camber 0.0 :rear-camber 0.0 :front-toe 0.0 :rear-toe 0.0)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 10.0 :first 3.375 :second 2.25 :third 1.5 :fourth 1.0)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5500.0 :downshift-rpm 3200.0 :response 100.0))
+    :custom (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.6 :rear-spring 0.5 :front-compression-damping 0.3 :rear-compression-damping 0.3 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6500.0 :idle-rpm 500.0 :peak-torque-rpm 3600.0 :powerband-width 4800.0 :inertia 32768.0 :drag 0.4 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 55.55555555555556 :front-torque 100.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 0 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 32.0 :front-camber 0.0 :rear-camber 0.0 :front-toe 0.0 :rear-toe 0.0)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 10.0 :first 3.375 :second 2.25 :third 1.5 :fourth 1.0)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5500.0 :downshift-rpm 3200.0 :response 100.0))
+    :presets (new 'static 'boxed-array :type v-turtle-garage-profile
+      (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.54 :rear-spring 0.45 :front-compression-damping 0.24 :rear-compression-damping 0.24 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6500.0 :idle-rpm 500.0 :peak-torque-rpm 3200.0 :powerband-width 5300.0 :inertia 36044.8 :drag 0.4 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 58.55555555555556 :front-torque 90.0 :rear-torque 90.0 :pedal-response 1 :abs-mode 1 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 26.0 :rear-psi 26.0 :front-camber -0.3 :rear-camber -0.2 :front-toe 0.0 :rear-toe 0.15)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 10.8 :first 3.375 :second 2.25 :third 1.5 :fourth 1.0)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 4950.0 :downshift-rpm 2900.0 :response 100.0))
+      (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.69 :rear-spring 0.55 :front-compression-damping 0.324 :rear-compression-damping 0.324 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6500.0 :idle-rpm 500.0 :peak-torque-rpm 3800.0 :powerband-width 4550.0 :inertia 29491.2 :drag 0.4 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 60.55555555555556 :front-torque 105.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 2 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 32.0 :front-camber -1.0 :rear-camber -0.5 :front-toe -0.05 :rear-toe 0.1)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 9.8 :first 3.375 :second 2.25 :third 1.5 :fourth 1.0)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5800.0 :downshift-rpm 3200.0 :response 100.0))
+      (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.57 :rear-spring 0.475 :front-compression-damping 0.315 :rear-compression-damping 0.3 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6500.0 :idle-rpm 500.0 :peak-torque-rpm 3400.0 :powerband-width 5300.0 :inertia 36044.8 :drag 0.4 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 63.55555555555556 :front-torque 100.0 :rear-torque 90.0 :pedal-response 1 :abs-mode 3 :handbrake-strength 90.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 30.0 :front-camber -0.5 :rear-camber -0.3 :front-toe 0.05 :rear-toe 0.2)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 9.200000000000001 :first 3.375 :second 2.25 :third 1.5 :fourth 1.0)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5200.0 :downshift-rpm 2900.0 :response 100.0))
+      (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.63 :rear-spring 0.55 :front-compression-damping 0.315 :rear-compression-damping 0.33 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6500.0 :idle-rpm 500.0 :peak-torque-rpm 3500.0 :powerband-width 4800.0 :inertia 29491.2 :drag 0.4 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 60.55555555555556 :front-torque 105.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 1 :handbrake-strength 115.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 36.0 :front-camber -1.5 :rear-camber -0.5 :front-toe -0.1 :rear-toe 0.05)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 10.5 :first 3.375 :second 2.25 :third 1.5 :fourth 1.0)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5800.0 :downshift-rpm 3350.0 :response 100.0)))
+    :applied-boost (new 'static 'v-car-garage-boost :strength 0.9 :duration 2.0)
+    :draft-boost (new 'static 'v-car-garage-boost :strength 0.9 :duration 2.0)
+    :stock-boost (new 'static 'v-car-garage-boost :strength 0.9 :duration 2.0)
+    :custom-boost (new 'static 'v-car-garage-boost :strength 0.9 :duration 2.0)
+    :enabled? #f :engine-enabled? #f :brakes-enabled? #f :boost-enabled? #f :custom-saved? #f :active-id -2 :draft-id -2))
+(define *v-scorpion-garage-bank*
+  (new 'static 'v-car-garage-bank :label "V-SCORPION" :vehicle (vehicle-type-u8 v-scorpion) :native-gears 4
+    :applied (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.4 :rear-spring 0.43 :front-compression-damping 0.4 :rear-compression-damping 0.44 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6500.0 :idle-rpm 500.0 :peak-torque-rpm 3400.0 :powerband-width 4180.0 :inertia 65536.0 :drag 0.4 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 50.0 :front-torque 100.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 0 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 32.0 :front-camber 0.0 :rear-camber 0.0 :front-toe 0.0 :rear-toe 0.0)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 30.0 :first 1.8225001 :second 1.35 :third 1.0 :fourth 0.8)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5000.0 :downshift-rpm 1000.0 :response 100.0))
+    :draft (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.4 :rear-spring 0.43 :front-compression-damping 0.4 :rear-compression-damping 0.44 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6500.0 :idle-rpm 500.0 :peak-torque-rpm 3400.0 :powerband-width 4180.0 :inertia 65536.0 :drag 0.4 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 50.0 :front-torque 100.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 0 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 32.0 :front-camber 0.0 :rear-camber 0.0 :front-toe 0.0 :rear-toe 0.0)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 30.0 :first 1.8225001 :second 1.35 :third 1.0 :fourth 0.8)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5000.0 :downshift-rpm 1000.0 :response 100.0))
+    :stock (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.4 :rear-spring 0.43 :front-compression-damping 0.4 :rear-compression-damping 0.44 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6500.0 :idle-rpm 500.0 :peak-torque-rpm 3400.0 :powerband-width 4180.0 :inertia 65536.0 :drag 0.4 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 50.0 :front-torque 100.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 0 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 32.0 :front-camber 0.0 :rear-camber 0.0 :front-toe 0.0 :rear-toe 0.0)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 30.0 :first 1.8225001 :second 1.35 :third 1.0 :fourth 0.8)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5000.0 :downshift-rpm 1000.0 :response 100.0))
+    :custom (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.4 :rear-spring 0.43 :front-compression-damping 0.4 :rear-compression-damping 0.44 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6500.0 :idle-rpm 500.0 :peak-torque-rpm 3400.0 :powerband-width 4180.0 :inertia 65536.0 :drag 0.4 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 50.0 :front-torque 100.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 0 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 32.0 :front-camber 0.0 :rear-camber 0.0 :front-toe 0.0 :rear-toe 0.0)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 30.0 :first 1.8225001 :second 1.35 :third 1.0 :fourth 0.8)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5000.0 :downshift-rpm 1000.0 :response 100.0))
+    :presets (new 'static 'boxed-array :type v-turtle-garage-profile
+      (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.36 :rear-spring 0.387 :front-compression-damping 0.32 :rear-compression-damping 0.352 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6500.0 :idle-rpm 500.0 :peak-torque-rpm 3100.0 :powerband-width 4600.0 :inertia 72089.6 :drag 0.4 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 53.0 :front-torque 90.0 :rear-torque 90.0 :pedal-response 1 :abs-mode 1 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 26.0 :rear-psi 26.0 :front-camber -0.3 :rear-camber -0.2 :front-toe 0.0 :rear-toe 0.15)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 32.4 :first 1.8225001 :second 1.35 :third 1.0 :fourth 0.8)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 4500.0 :downshift-rpm 900.0 :response 100.0))
+      (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.46 :rear-spring 0.473 :front-compression-damping 0.432 :rear-compression-damping 0.4752 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6500.0 :idle-rpm 500.0 :peak-torque-rpm 3600.0 :powerband-width 3950.0 :inertia 58982.4 :drag 0.4 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 55.0 :front-torque 105.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 2 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 32.0 :front-camber -1.0 :rear-camber -0.5 :front-toe -0.05 :rear-toe 0.1)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 29.400000000000002 :first 1.8225001 :second 1.35 :third 1.0 :fourth 0.8)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5250.0 :downshift-rpm 1000.0 :response 100.0))
+      (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.38 :rear-spring 0.4085 :front-compression-damping 0.42 :rear-compression-damping 0.44 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6500.0 :idle-rpm 500.0 :peak-torque-rpm 3200.0 :powerband-width 4600.0 :inertia 72089.6 :drag 0.4 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 58.0 :front-torque 100.0 :rear-torque 90.0 :pedal-response 1 :abs-mode 3 :handbrake-strength 90.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 30.0 :front-camber -0.5 :rear-camber -0.3 :front-toe 0.05 :rear-toe 0.2)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 27.6 :first 1.8225001 :second 1.35 :third 1.0 :fourth 0.8)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 4750.0 :downshift-rpm 900.0 :response 100.0))
+      (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.42 :rear-spring 0.473 :front-compression-damping 0.42 :rear-compression-damping 0.484 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6500.0 :idle-rpm 500.0 :peak-torque-rpm 3300.0 :powerband-width 4200.0 :inertia 58982.4 :drag 0.4 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 55.0 :front-torque 105.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 1 :handbrake-strength 115.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 36.0 :front-camber -1.5 :rear-camber -0.5 :front-toe -0.1 :rear-toe 0.05)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 31.5 :first 1.8225001 :second 1.35 :third 1.0 :fourth 0.8)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5250.0 :downshift-rpm 1050.0 :response 100.0)))
+    :applied-boost (new 'static 'v-car-garage-boost :strength 0.5 :duration 2.0)
+    :draft-boost (new 'static 'v-car-garage-boost :strength 0.5 :duration 2.0)
+    :stock-boost (new 'static 'v-car-garage-boost :strength 0.5 :duration 2.0)
+    :custom-boost (new 'static 'v-car-garage-boost :strength 0.5 :duration 2.0)
+    :enabled? #f :engine-enabled? #f :brakes-enabled? #f :boost-enabled? #f :custom-saved? #f :active-id -2 :draft-id -2))
+(define *v-toad-garage-bank*
+  (new 'static 'v-car-garage-bank :label "V-TOAD" :vehicle (vehicle-type-u8 v-toad) :native-gears 5
+    :applied (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.3 :rear-spring 0.65 :front-compression-damping 0.065 :rear-compression-damping 0.12 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6500.0 :idle-rpm 500.0 :peak-torque-rpm 3400.0 :powerband-width 4180.0 :inertia 8192.0 :drag 0.4 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 60.00000000000001 :front-torque 100.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 0 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 32.0 :front-camber 0.0 :rear-camber 0.0 :front-toe 0.0 :rear-toe 0.0)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 20.0 :first 2.4603753 :second 1.8225001 :third 1.35 :fourth 1.0)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5000.0 :downshift-rpm 2000.0 :response 100.0))
+    :draft (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.3 :rear-spring 0.65 :front-compression-damping 0.065 :rear-compression-damping 0.12 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6500.0 :idle-rpm 500.0 :peak-torque-rpm 3400.0 :powerband-width 4180.0 :inertia 8192.0 :drag 0.4 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 60.00000000000001 :front-torque 100.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 0 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 32.0 :front-camber 0.0 :rear-camber 0.0 :front-toe 0.0 :rear-toe 0.0)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 20.0 :first 2.4603753 :second 1.8225001 :third 1.35 :fourth 1.0)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5000.0 :downshift-rpm 2000.0 :response 100.0))
+    :stock (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.3 :rear-spring 0.65 :front-compression-damping 0.065 :rear-compression-damping 0.12 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6500.0 :idle-rpm 500.0 :peak-torque-rpm 3400.0 :powerband-width 4180.0 :inertia 8192.0 :drag 0.4 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 60.00000000000001 :front-torque 100.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 0 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 32.0 :front-camber 0.0 :rear-camber 0.0 :front-toe 0.0 :rear-toe 0.0)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 20.0 :first 2.4603753 :second 1.8225001 :third 1.35 :fourth 1.0)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5000.0 :downshift-rpm 2000.0 :response 100.0))
+    :custom (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.3 :rear-spring 0.65 :front-compression-damping 0.065 :rear-compression-damping 0.12 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6500.0 :idle-rpm 500.0 :peak-torque-rpm 3400.0 :powerband-width 4180.0 :inertia 8192.0 :drag 0.4 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 60.00000000000001 :front-torque 100.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 0 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 32.0 :front-camber 0.0 :rear-camber 0.0 :front-toe 0.0 :rear-toe 0.0)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 20.0 :first 2.4603753 :second 1.8225001 :third 1.35 :fourth 1.0)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5000.0 :downshift-rpm 2000.0 :response 100.0))
+    :presets (new 'static 'boxed-array :type v-turtle-garage-profile
+      (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.27 :rear-spring 0.585 :front-compression-damping 0.052 :rear-compression-damping 0.096 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6500.0 :idle-rpm 500.0 :peak-torque-rpm 3100.0 :powerband-width 4600.0 :inertia 9011.2 :drag 0.4 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 63.00000000000001 :front-torque 90.0 :rear-torque 90.0 :pedal-response 1 :abs-mode 1 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 26.0 :rear-psi 26.0 :front-camber -0.3 :rear-camber -0.2 :front-toe 0.0 :rear-toe 0.15)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 21.6 :first 2.4603753 :second 1.8225001 :third 1.35 :fourth 1.0)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 4500.0 :downshift-rpm 1800.0 :response 100.0))
+      (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.345 :rear-spring 0.715 :front-compression-damping 0.0702 :rear-compression-damping 0.1296 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6500.0 :idle-rpm 500.0 :peak-torque-rpm 3600.0 :powerband-width 3950.0 :inertia 7372.8 :drag 0.4 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 65.0 :front-torque 105.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 2 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 32.0 :front-camber -1.0 :rear-camber -0.5 :front-toe -0.05 :rear-toe 0.1)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 19.6 :first 2.4603753 :second 1.8225001 :third 1.35 :fourth 1.0)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5250.0 :downshift-rpm 2000.0 :response 100.0))
+      (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.285 :rear-spring 0.6175 :front-compression-damping 0.0683 :rear-compression-damping 0.12 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6500.0 :idle-rpm 500.0 :peak-torque-rpm 3200.0 :powerband-width 4600.0 :inertia 9011.2 :drag 0.4 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 68.0 :front-torque 100.0 :rear-torque 90.0 :pedal-response 1 :abs-mode 3 :handbrake-strength 90.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 30.0 :front-camber -0.5 :rear-camber -0.3 :front-toe 0.05 :rear-toe 0.2)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 18.400000000000002 :first 2.4603753 :second 1.8225001 :third 1.35 :fourth 1.0)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 4750.0 :downshift-rpm 1800.0 :response 100.0))
+      (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.315 :rear-spring 0.715 :front-compression-damping 0.0683 :rear-compression-damping 0.132 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6500.0 :idle-rpm 500.0 :peak-torque-rpm 3300.0 :powerband-width 4200.0 :inertia 7372.8 :drag 0.4 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 65.0 :front-torque 105.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 1 :handbrake-strength 115.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 36.0 :front-camber -1.5 :rear-camber -0.5 :front-toe -0.1 :rear-toe 0.05)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 21.0 :first 2.4603753 :second 1.8225001 :third 1.35 :fourth 1.0)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5250.0 :downshift-rpm 2100.0 :response 100.0)))
+    :applied-boost (new 'static 'v-car-garage-boost :strength 0.8 :duration 2.0)
+    :draft-boost (new 'static 'v-car-garage-boost :strength 0.8 :duration 2.0)
+    :stock-boost (new 'static 'v-car-garage-boost :strength 0.8 :duration 2.0)
+    :custom-boost (new 'static 'v-car-garage-boost :strength 0.8 :duration 2.0)
+    :enabled? #f :engine-enabled? #f :brakes-enabled? #f :boost-enabled? #f :custom-saved? #f :active-id -2 :draft-id -2))
+(define *v-rhino-garage-bank*
+  (new 'static 'v-car-garage-bank :label "V-RHINO" :vehicle (vehicle-type-u8 v-rhino) :native-gears 5
+    :applied (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.55 :rear-spring 0.55 :front-compression-damping 0.3 :rear-compression-damping 0.3 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6500.0 :idle-rpm 500.0 :peak-torque-rpm 3400.0 :powerband-width 4180.0 :inertia 65536.0 :drag 0.4 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 50.0 :front-torque 100.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 0 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 32.0 :front-camber 0.0 :rear-camber 0.0 :front-toe 0.0 :rear-toe 0.0)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 28.0 :first 2.4603753 :second 1.8225001 :third 1.35 :fourth 1.0)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5000.0 :downshift-rpm 1000.0 :response 100.0))
+    :draft (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.55 :rear-spring 0.55 :front-compression-damping 0.3 :rear-compression-damping 0.3 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6500.0 :idle-rpm 500.0 :peak-torque-rpm 3400.0 :powerband-width 4180.0 :inertia 65536.0 :drag 0.4 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 50.0 :front-torque 100.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 0 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 32.0 :front-camber 0.0 :rear-camber 0.0 :front-toe 0.0 :rear-toe 0.0)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 28.0 :first 2.4603753 :second 1.8225001 :third 1.35 :fourth 1.0)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5000.0 :downshift-rpm 1000.0 :response 100.0))
+    :stock (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.55 :rear-spring 0.55 :front-compression-damping 0.3 :rear-compression-damping 0.3 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6500.0 :idle-rpm 500.0 :peak-torque-rpm 3400.0 :powerband-width 4180.0 :inertia 65536.0 :drag 0.4 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 50.0 :front-torque 100.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 0 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 32.0 :front-camber 0.0 :rear-camber 0.0 :front-toe 0.0 :rear-toe 0.0)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 28.0 :first 2.4603753 :second 1.8225001 :third 1.35 :fourth 1.0)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5000.0 :downshift-rpm 1000.0 :response 100.0))
+    :custom (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.55 :rear-spring 0.55 :front-compression-damping 0.3 :rear-compression-damping 0.3 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6500.0 :idle-rpm 500.0 :peak-torque-rpm 3400.0 :powerband-width 4180.0 :inertia 65536.0 :drag 0.4 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 50.0 :front-torque 100.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 0 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 32.0 :front-camber 0.0 :rear-camber 0.0 :front-toe 0.0 :rear-toe 0.0)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 28.0 :first 2.4603753 :second 1.8225001 :third 1.35 :fourth 1.0)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5000.0 :downshift-rpm 1000.0 :response 100.0))
+    :presets (new 'static 'boxed-array :type v-turtle-garage-profile
+      (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.495 :rear-spring 0.495 :front-compression-damping 0.24 :rear-compression-damping 0.24 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6500.0 :idle-rpm 500.0 :peak-torque-rpm 3100.0 :powerband-width 4600.0 :inertia 72089.6 :drag 0.4 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 53.0 :front-torque 90.0 :rear-torque 90.0 :pedal-response 1 :abs-mode 1 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 26.0 :rear-psi 26.0 :front-camber -0.3 :rear-camber -0.2 :front-toe 0.0 :rear-toe 0.15)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 30.25 :first 2.4603753 :second 1.8225001 :third 1.35 :fourth 1.0)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 4500.0 :downshift-rpm 900.0 :response 100.0))
+      (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.6325 :rear-spring 0.605 :front-compression-damping 0.324 :rear-compression-damping 0.324 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6500.0 :idle-rpm 500.0 :peak-torque-rpm 3600.0 :powerband-width 3950.0 :inertia 58982.4 :drag 0.4 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 55.0 :front-torque 105.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 2 :handbrake-strength 100.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 32.0 :front-camber -1.0 :rear-camber -0.5 :front-toe -0.05 :rear-toe 0.1)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 27.450000000000003 :first 2.4603753 :second 1.8225001 :third 1.35 :fourth 1.0)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5250.0 :downshift-rpm 1000.0 :response 100.0))
+      (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.5225 :rear-spring 0.5225 :front-compression-damping 0.315 :rear-compression-damping 0.3 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6500.0 :idle-rpm 500.0 :peak-torque-rpm 3200.0 :powerband-width 4600.0 :inertia 72089.6 :drag 0.4 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 58.0 :front-torque 100.0 :rear-torque 90.0 :pedal-response 1 :abs-mode 3 :handbrake-strength 90.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 30.0 :front-camber -0.5 :rear-camber -0.3 :front-toe 0.05 :rear-toe 0.2)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 25.75 :first 2.4603753 :second 1.8225001 :third 1.35 :fourth 1.0)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 4750.0 :downshift-rpm 900.0 :response 100.0))
+      (new 'static 'v-turtle-garage-profile
+    :suspension (new 'static 'v-turtle-garage-suspension :front-spring 0.5775 :rear-spring 0.605 :front-compression-damping 0.315 :rear-compression-damping 0.33 :rebound-damping 0.0 :ride-height 0.0)
+    :engine (new 'static 'v-turtle-garage-engine :max-rpm 6500.0 :idle-rpm 500.0 :peak-torque-rpm 3300.0 :powerband-width 4200.0 :inertia 58982.4 :drag 0.4 :throttle-response 8.0)
+    :brakes (new 'static 'v-turtle-garage-brakes :front-bias 55.0 :front-torque 105.0 :rear-torque 100.0 :pedal-response 1 :abs-mode 1 :handbrake-strength 115.0)
+    :tires (new 'static 'v-turtle-garage-tires :front-psi 32.0 :rear-psi 36.0 :front-camber -1.5 :rear-camber -0.5 :front-toe -0.1 :rear-toe 0.05)
+    :transmission (new 'static 'v-turtle-garage-transmission :final-drive 29.400000000000002 :first 2.4603753 :second 1.8225001 :third 1.35 :fourth 1.0)
+    :automatic (new 'static 'v-turtle-garage-auto-shift :upshift-rpm 5250.0 :downshift-rpm 1050.0 :response 100.0)))
+    :applied-boost (new 'static 'v-car-garage-boost :strength 4.0 :duration 0.25)
+    :draft-boost (new 'static 'v-car-garage-boost :strength 4.0 :duration 0.25)
+    :stock-boost (new 'static 'v-car-garage-boost :strength 4.0 :duration 0.25)
+    :custom-boost (new 'static 'v-car-garage-boost :strength 4.0 :duration 0.25)
+    :enabled? #f :engine-enabled? #f :brakes-enabled? #f :boost-enabled? #f :custom-saved? #f :active-id -2 :draft-id -2))
+(defun v-car-garage-bank-for ((vehicle vehicle-type-u8))
+  (case vehicle
+    (((vehicle-type-u8 v-snake)) *v-snake-garage-bank*)
+    (((vehicle-type-u8 v-fox)) *v-fox-garage-bank*)
+    (((vehicle-type-u8 v-x-ride)) *v-x-ride-garage-bank*)
+    (((vehicle-type-u8 v-scorpion)) *v-scorpion-garage-bank*)
+    (((vehicle-type-u8 v-toad)) *v-toad-garage-bank*)
+    (((vehicle-type-u8 v-rhino)) *v-rhino-garage-bank*)
+    (else (the-as v-car-garage-bank #f))))
+;; SIX-CAR GARAGE REGISTRATION END
+(define *hero-fruit-stand-income-time* (the-as time-frame 0))
+(define *hero-fruit-stand-last-clock* (the-as time-frame -1))
+(define *hero-fruit-game-high-score* 0)
+;; Level-owned code registers this only while WWD is active.
+(define *hero-fruit-shop-start-hook* (the-as (function none) #f))
+
+(defun hero-fruit-stand-owned? ()
+  (logtest? (-> *hero-npc-shop-info* purchases) #x200000)
+  )
+
+(defun hero-fruit-stand-update-income! ()
+  ;; Save restoration can kill transient managers without reactivating WWD.
+  ;; Recover from the resident display-loop service, never from unloaded code.
+  (when (and *hero-fruit-shop-start-hook*
+             (= (level-status? *level* 'waswide #f) 'active))
+    (*hero-fruit-shop-start-hook*))
+  (let ((now (-> *display* game-clock frame-counter)))
+    (when (and (>= *hero-fruit-stand-last-clock* 0)
+               (>= now *hero-fruit-stand-last-clock*)
+               (hero-fruit-stand-owned?)
+               (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+               (= *master-mode* 'game))
+      (+! *hero-fruit-stand-income-time* (- now *hero-fruit-stand-last-clock*))
+      (while (>= *hero-fruit-stand-income-time* (seconds 60))
+        (-! *hero-fruit-stand-income-time* (seconds 60))
+        (give *game-info* 'skill 0.8 (the-as handle #f))))
+    (set! *hero-fruit-stand-last-clock* now))
+  (none)
+  )
+
+(defun hero-fruit-effect-active? ((start time-frame) (duration time-frame))
+  ;; The menu uses real-clock; every gameplay consumer must use this same clock.
+  (and (nonzero? start)
+       (< (- (-> *display* base-clock frame-counter) start) duration))
+  )
+
+(defun hero-fruit-extend-effect ((start time-frame) (duration time-frame))
+  ;; The existing expiry is start + duration. Advance it by one serving.
+  (if (hero-fruit-effect-active? start duration)
+      (+ start duration)
+      (-> *display* base-clock frame-counter))
+  )
 
 (defun hero-fruit-apply-effect! ((food int))
   (when (and *target* (not (focus-test? *target* dead inactive disable)))
     (case food
       ((0) (send-event *target* 'get-pickup (pickup-type health) 1.0))
       ((1)
-       (set-time! (-> *hero-fruit-shop-info* invulnerable-time))
-       (set-time! (-> *hero-fruit-shop-info* grapefruit-time)))
+       (set! (-> *hero-fruit-shop-info* invulnerable-time) (hero-fruit-extend-effect (-> *hero-fruit-shop-info* invulnerable-time) (seconds 1)))
+       (set! (-> *hero-fruit-shop-info* grapefruit-time) (hero-fruit-extend-effect (-> *hero-fruit-shop-info* grapefruit-time) (seconds 1))))
       ((2)
-       (set-time! (-> *hero-fruit-shop-info* invulnerable-time))
-       (set-time! (-> *hero-fruit-shop-info* punch-time)))
-      ((3) (set-time! (-> *hero-fruit-shop-info* invulnerable-time)))
-      ((4) (set-time! (-> *hero-fruit-shop-info* potato-time)))
+       (set! (-> *hero-fruit-shop-info* invulnerable-time) (hero-fruit-extend-effect (-> *hero-fruit-shop-info* invulnerable-time) (seconds 1)))
+       (set! (-> *hero-fruit-shop-info* punch-time) (hero-fruit-extend-effect (-> *hero-fruit-shop-info* punch-time) (seconds 1))))
+      ((3) (set! (-> *hero-fruit-shop-info* invulnerable-time) (hero-fruit-extend-effect (-> *hero-fruit-shop-info* invulnerable-time) (seconds 1))))
+      ((4) (set! (-> *hero-fruit-shop-info* potato-time) (hero-fruit-extend-effect (-> *hero-fruit-shop-info* potato-time) (seconds 2))))
       ((5)
-       (set-time! (-> *hero-fruit-shop-info* raspberry-time))
-       (set-time! (-> *hero-fruit-shop-info* melee-time)))))
+       (set! (-> *hero-fruit-shop-info* raspberry-time) (hero-fruit-extend-effect (-> *hero-fruit-shop-info* raspberry-time) (seconds 1)))
+       (set! (-> *hero-fruit-shop-info* melee-time) (hero-fruit-extend-effect (-> *hero-fruit-shop-info* melee-time) (seconds 1))))))
   (none))
 
 (defun hero-fruit-consume! ((food int))
   (if (and (>= food 0)
            (< food 6)
            (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
-           (= *hero-food-pending-consume* -1)
            (< 0 (-> *hero-fruit-shop-info* owned food))
            *target*
-           (not (focus-test? *target* dead inactive))
+           (not (focus-test? *target* dead inactive disable))
            ;; Rice is the only food whose effect can be invalid at selection
            ;; time.  Do not spend it when Jak is already at maximum health.
            (or (!= food 0)
                (< (-> *target* fact health) (-> *target* fact health-max))))
       (begin
         (-! (-> *hero-fruit-shop-info* owned food) 1)
-        (set! *hero-food-pending-consume* food)
+        (hero-fruit-apply-effect! food)
         (sound-play "menu-pick"))
       (sound-play "menu-back"))
   (none))
 
-(defun hero-fruit-apply-pending! ()
-  (when (>= *hero-food-pending-consume* 0)
-    (hero-fruit-apply-effect! *hero-food-pending-consume*)
-    (set! *hero-food-pending-consume* -1))
+(defun hero-fruit-shop-level-logout ((owner level))
+  ;; Resident callback: still runs if the WWD menu manager has already stopped.
+  ;; Actual unload, rather than temporarily hiding Wascity B, refreshes offers.
+  (when (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+    (set! *hero-kleiver-food-ready?* #f)
+    (set! (-> *hero-fruit-shop-info* offer-active?) #f))
   (none))
 
 (defun hero-burning-bush-trader-price-deactivate ((owner level))
   ;; Wascity B can unload while waswide and its shop manager remain alive.
   ;; Keep this callback in GAME so it is safe during either unload order.
   (set! *hero-burning-bush-trader-price* (the-as uint 0))
-  (set! (-> *hero-fruit-shop-info* offer-active?) #f)
   (none))
 
 (defmethod debug-draw ((this border-plane))
@@ -802,6 +1540,8 @@
   (kill-current-talker '() '() 'die)
   (case mode
     (('game 'boot)
+     (dotimes (car 11) (set! (-> *hero-kleiver-extra-gears* car) 0))
+     (set! *hero-kleiver-food-ready?* #f)
      (+! (-> this task-counter) 1)
      (reset! (-> *display* total-game-clock))
      (set! (-> this features) (game-feature sidekick darkjak darkjak-bomb0 darkjak-bomb1))
@@ -861,6 +1601,9 @@
        )
      (set! (-> *hero-npc-shop-info* blueprints) (the-as uint 0))
      (set! (-> *hero-npc-shop-info* purchases) (the-as uint 0))
+     (set! *hero-fruit-stand-income-time* 0)
+     (set! *hero-fruit-game-high-score* 0)
+     (set! *hero-fruit-stand-last-clock* -1)
      (set! *hero-burning-bush-trader-price* (the-as uint 0))
      (dotimes (food 6)
        (set! (-> *hero-fruit-shop-info* owned food) (the-as uint 0))
@@ -873,7 +1616,6 @@
      (set! (-> *hero-fruit-shop-info* grapefruit-time) 0)
      (set! (-> *hero-fruit-shop-info* punch-time) 0)
      (set! (-> *hero-fruit-shop-info* melee-time) 0)
-     (set! *hero-food-pending-consume* -1)
      (dotimes (shop 8)
        (set! (-> *hero-npc-shop-info* prices shop) (the-as uint 0)))
      (set! *hero-blueprint-notice* 0.0)

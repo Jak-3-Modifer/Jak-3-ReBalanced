@@ -1685,7 +1685,8 @@
                       (not (focus-test? arg0 disable dead inactive gun-no-target))
                       ;; og:preserve-this
                       (pc-check-focus-fix arg0)
-                      (or (logtest? (process-mask enemy vehicle civilian) (-> arg0 mask))
+                      (or (hero-mine-blue-lock-target? arg0)
+                          (logtest? (process-mask enemy vehicle civilian) (-> arg0 mask))
                           (and (logtest? (process-mask guard) (-> arg0 mask)) (-> *setting-control* user-current gun-target-guards?))
                           )
                       )
@@ -1841,6 +1842,22 @@
                                 )
         )
 
+(defun blue-2-notify-mine-elevator! ((query collide-query))
+  ;; Aiming/firing alone supplies no power: the native beam probe must hit
+  ;; this actor's collision first. Line/sphere probes return collide-ptr;
+  ;; best-other-prim belongs to other query modes and is uninitialized here.
+  (when (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+    (let ((hit (-> query best-other-tri collide-ptr)))
+      ;; Match gun-yellow-deflect-reaction's zero/#f checks and type test:
+      ;; background hits must never be dereferenced as foreground actors.
+      (when (and (nonzero? hit) hit)
+        (let ((prim (as-type hit collide-shape-prim)))
+          (when prim
+            (let ((lift (as-type (-> prim cshape process) process-focusable)))
+              (when (hero-mine-blue-elevator? lift)
+                (send-event lift 'blue-2-power))))))))
+  (none))
+
 (defmethod gun-blue-2-lightning-tracker-method-26 ((this gun-blue-2-lightning-tracker) (arg0 vector) (arg1 vector) (arg2 gun-blue-lightning-command))
   (let ((s3-0 (new 'stack-no-clear 'collide-query))
         (s4-0 (new 'stack-no-clear 'vector))
@@ -1868,6 +1885,7 @@
     (vector+! s4-0 (-> s3-0 start-pos) (-> s3-0 move-dist))
     (let ((f0-3 (fill-and-probe-using-line-sphere *collide-cache* s3-0)))
       (when (>= f0-3 0.0)
+        (blue-2-notify-mine-elevator! s3-0)
         (vector-float*! (-> s3-0 move-dist) (-> s3-0 move-dist) f0-3)
         (vector+! s4-0 (-> s3-0 start-pos) (-> s3-0 move-dist))
         (vector-copy! (-> arg2 lightning-info terminal-spark-pos) s4-0)
@@ -1993,6 +2011,7 @@
                       )
                     (let ((f0-3 (fill-and-probe-using-line-sphere *collide-cache* sv-1456)))
                       (when (>= f0-3 0.0)
+                        (blue-2-notify-mine-elevator! sv-1456)
                         (vector-float*! (-> sv-1456 move-dist) (-> sv-1456 move-dist) f0-3)
                         (vector+! s0-0 s1-1 (-> sv-1456 move-dist))
                         (set! sv-1440 #t)
@@ -2203,6 +2222,7 @@
                       )
                     (let ((f0-11 (fill-and-probe-using-line-sphere *collide-cache* s3-1)))
                       (when (>= f0-11 0.0)
+                        (blue-2-notify-mine-elevator! s3-1)
                         (vector-float*! (-> s3-1 move-dist) (-> s3-1 move-dist) f0-11)
                         (vector+! s5-3 sv-768 (-> s3-1 move-dist))
                         (set! s4-3 #t)
@@ -2271,6 +2291,7 @@
                   )
                 (let ((f0-15 (fill-and-probe-using-line-sphere *collide-cache* s4-4)))
                   (when (>= f0-15 0.0)
+                    (blue-2-notify-mine-elevator! s4-4)
                     (vector-float*! (-> s4-4 move-dist) (-> s4-4 move-dist) f0-15)
                     (vector+! gp-2 s5-4 (-> s4-4 move-dist))
                     )

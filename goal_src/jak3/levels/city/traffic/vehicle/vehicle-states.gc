@@ -160,6 +160,16 @@
     (remove-setting! 'sound-flava)
     )
   :trans (behavior ()
+    (when (and *target* (hero-nest-scorpion-in-mud? self)
+               (focus-test? *target* pilot-riding)
+               (send-event *target* 'end-mode 'pilot))
+      ;; Use the normal dismount cleanup, including its brief collision grace.
+      (let ((prim (find-prim-by-id-logtest (-> self root) (the-as uint 64))))
+        (when prim
+          (set! (-> prim prim-core collide-as) (collide-spec vehicle-sphere))))
+      (logior! (-> self v-flags) (vehicle-flag player-dismounting))
+      (set! (-> self player-dismount-time) (the-as uint (current-time)))
+      (go-virtual waiting))
     ;; Preserve Mass Inverter zero gravity while player-driving. The
     ;; gravity-spinner clears this flag through 'gun-dark-2-off when its
     ;; normal duration expires.

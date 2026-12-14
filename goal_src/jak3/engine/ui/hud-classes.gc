@@ -8,10 +8,11 @@
 ;; DECOMP BEGINS
 
 (define *hero-desert-compass-heading* 0.0)
+(define *hero-compass-camera-heading* 0.0)
 (define *hero-compass-last-draw-frame* -1)
 
-;;;; Compass is a purchasable kiosk item. It always shows North relative to
-;; the player's facing direction, on foot or in a vehicle.
+;;;; Compass is a purchasable kiosk item. Active Radar uses camera-relative
+;; bearings and an orange player-heading indicator; ordinary compass unchanged.
 
 ;; These colors are deliberately allocated once.  The compass is drawn every
 ;; frame, and allocating a new static rgba for every live contact eventually
@@ -26,6 +27,107 @@
     (set! (-> *hero-hover-painted-beasts* i) (the-as handle #f)))
   (none))
 (clear-hero-hover-painted-beasts!)
+
+(define *hero-radar-range* (meters 45))
+(define *hero-radar-green* (new 'static 'rgba :r 40 :g 235 :b 75 :a 128))
+(define *hero-radar-red* (new 'static 'rgba :r 255 :g 40 :b 40 :a 128))
+(define *hero-radar-blue* (new 'static 'rgba :r 38 :g 140 :b 255 :a 128))
+(define *hero-radar-purple* (new 'static 'rgba :r 178 :g 51 :b 255 :a 128))
+(define *hero-radar-gold* (new 'static 'rgba :r 255 :g 191 :b 38 :a 128))
+(define *hero-radar-mint* (new 'static 'rgba :r 51 :g 255 :b 153 :a 128))
+
+(defun hero-active-radar-near? ((pos vector))
+  (<= (vector-vector-xz-distance-squared pos (target-pos 0)) (square *hero-radar-range*)))
+
+(defun hero-active-radar-bearing ((pos vector))
+  ;; World bearing, independent of Jak's body, steering and camera rotation.
+  (let ((player (target-pos 0)))
+    (unwrap-angle (atan (- (-> pos x) (-> player x)) (- (-> pos z) (-> player z))))))
+
+(defun hero-compass-update-camera-heading! ()
+  ;; cam-interface.position-in-front-of-camera! uses positive fvec as forward.
+  ;; atan(x,z) gives 0 for +Z, +16384 for +X; full turn = 65536 GOAL units.
+  (when *math-camera*
+    (let ((forward (-> (math-camera-matrix) fvec)))
+      ;; Keep the last usable yaw if the camera is looking straight up/down.
+      (when (> (+ (square (-> forward x)) (square (-> forward z))) 0.0001)
+        (set! *hero-compass-camera-heading* (atan (-> forward x) (-> forward z))))))
+  (none))
+
+(defun hero-compass-camera-relative-angle ((world-bearing float))
+  ;; Normalize the difference, not the individual angles: crossing +/-180
+  ;; must not reverse the marker. Positive is screen-right, negative is left.
+  (unwrap-angle (- world-bearing *hero-compass-camera-heading*)))
+
+(defun hero-active-radar-map-position! ((entry connection-minimap) (pos vector))
+  ;; Mirror minimap.draw-connection's position sources without waiting for its
+  ;; draw pass to refresh last-world-pos (the compass can run before the map).
+  (cond
+    ((= (-> entry position) #t)
+     (let ((actor (as-type (handle->process (-> entry handle)) process-drawable)))
+       (if (and actor (nonzero? actor) (-> actor root) (nonzero? (-> actor root)))
+           (begin (vector-copy! pos (-> actor root trans)) #t) #f)))
+    ((not (-> entry position)) #f)
+    ((zero? (-> entry position)) #f)
+    ((and (= (logand (the-as int (-> entry position)) 7) 4)
+          (= (-> (the-as entity-actor (-> entry position)) type) entity-actor))
+     (let* ((entity (the-as entity-actor (-> entry position)))
+            (actor (as-type (-> entity extra process) process-drawable)))
+       (if (and actor (nonzero? actor) (-> actor root) (nonzero? (-> actor root)))
+           (vector-copy! pos (-> actor root trans))
+           (vector-copy! pos (-> entity extra trans)))
+       #t))
+    (else (vector-copy! pos (-> entry position)) #t)))
+
+(defun hero-active-radar-square! ((buf dma-buffer) (pos vector) (color rgba)
+                                (center float) (y int) (half-width float))
+  (when (hero-active-radar-near? pos)
+    (let* ((player (target-pos 0))
+           (dx (- (-> pos x) (-> player x))) (dz (- (-> pos z) (-> player z))))
+      (when (> (+ (square dx) (square dz)) 1.0)
+        (let ((bearing (hero-compass-camera-relative-angle (hero-active-radar-bearing pos))))
+          ;; Ahead in the camera view is centered. Both rear directions meet
+          ;; at the strip edges, without reversing the enemy-player vector.
+          (draw-sprite2d-xy buf (- (the int (+ center (* (/ bearing 32768.0) half-width))) 2)
+                            (+ y 6) 5 5 color #x3fffff)))))
+  (none))
+
+(defun draw-hero-active-radar! ((center float) (y int) (half-width float))
+  (with-dma-buffer-add-bucket ((buf (-> *display* frames (-> *display* on-screen) global-buf))
+                               (bucket-id hud-draw-pris2))
+    ;; Use live map connections, including their normal task/local visibility.
+    (let ((entry (-> *minimap* engine alive-list)))
+      (while entry
+        (let* ((class (-> entry class))
+               (leaper (and (= class (-> *minimap-class-list* 117))
+                            (let ((actor (handle->process (-> entry handle))))
+                              (and actor (nonzero? actor) (= (-> (rtype-of actor) symbol) 'desert-lizard)))))
+               (pos (new 'stack-no-clear 'vector)))
+          (when (and class (logtest? (-> entry flags) (minimap-flag active))
+                     (not (logtest? (-> entry flags) (minimap-flag fade-out)))
+                     (minimap-class-node-method-9 class)
+                     (or leaper (and (> (-> class color g) (-> class color r))
+                                     (> (-> class color g) (-> class color b))))
+                     (or (not (logtest? (-> entry flags) (minimap-flag task-graph)))
+                         (game-task-node-info-method-12 (-> *game-info* sub-task-list (-> entry node)))))
+            (when (hero-active-radar-map-position! entry pos)
+              (hero-active-radar-square! buf pos (if leaper *hero-radar-red* *hero-radar-green*) center y half-width))))
+        (set! entry (-> entry next))))
+    (dotimes (i 256)
+      (let ((contact (handle->process (-> *hero-active-radar-handles* i))))
+        (when (and contact (nonzero? contact))
+          (let ((actor (the-as process-drawable contact))
+                (kind (-> *hero-active-radar-kinds* i)))
+            (when (and (-> actor level) (= (-> actor level status) 'active)
+                       (-> actor root) (-> actor draw)
+                       (not (logtest? (-> actor draw status) (draw-control-status no-draw no-draw-temp)))
+                       (if (= kind 0)
+                           (not (focus-test? (the-as process-focusable actor) dead inactive disable))
+                           (and (-> actor state) (= (-> actor state name) 'idle))))
+              (hero-active-radar-square! buf (-> actor root trans)
+                (case kind ((0) *hero-radar-red*) ((1) *hero-radar-blue*) ((2) *hero-radar-purple*)
+                  ((3) *hero-radar-gold*) (else *hero-radar-mint*)) center y half-width)))))))
+  (none))
 
 (defun draw-hero-desert-compass! ((map hud-map))
   ;; Use the map process's always-running update, even in areas without a minimap.
@@ -65,6 +167,7 @@
                                              (-> *target* control quat))))
           (when (> (+ (square (-> forward x)) (square (-> forward z))) 0.0001)
             (set! *hero-desert-compass-heading* (atan (-> forward x) (-> forward z)))))
+        (hero-compass-update-camera-heading!)
         ;; Draw after the regular HUD so mission timer boards cannot cover the compass.
         (with-dma-buffer-add-bucket ((buf (-> *display* frames (-> *display* on-screen) global-buf))
                                      (bucket-id hud-draw-pris2))
@@ -72,8 +175,12 @@
           (draw-sprite2d-xy buf (the int (- center half-width)) (+ y 12)
                             (the int (* half-width 2.0)) 1
                             *hero-compass-line-color* #x3fffff)
-          (draw-sprite2d-xy buf (- (the int center) 1) (- y 5) 2 4
+          (draw-sprite2d-xy buf (- (the int (+ center
+                              (if (hero-active-radar-on?)
+                                  (* (/ (hero-compass-camera-relative-angle *hero-desert-compass-heading*) 32768.0) half-width)
+                                  0.0))) 1) (- y 5) 2 4
                             *hero-compass-center-color* #x3fffff))
+        (when (hero-active-radar-on?) (draw-hero-active-radar! center y half-width))
         ;; print-game-text opens its own DMA bucket. Keep these calls outside
         ;; the line-primitive bucket above; nesting both writers on global-buf
         ;; corrupts the frame DMA chain and can freeze as soon as the compass
@@ -82,16 +189,18 @@
                          (font-color default) (font-flags shadow kerning large middle))))
           (set-width! font 30)
           (set-height! font 16)
-          ;; Native angles use 65536 units per revolution. The purchased
-          ;; compass reveals only North, positioned relative to Jak's facing.
-          (let ((delta (unwrap-angle (- *hero-desert-compass-heading*))))
-            (when (<= (fabs delta) 14336.0)
+          ;; North shares the camera-relative radar scale while equipped.
+          ;; The ordinary compass still positions North relative to Jak.
+          (let* ((radar? (hero-active-radar-on?))
+                 (delta (if radar? (hero-compass-camera-relative-angle 0.0)
+                            (unwrap-angle (- *hero-desert-compass-heading*)))))
+            (when (<= (fabs delta) (if radar? 32768.0 14336.0))
               ;; print-game-text centers inside origin + width/2, not at origin.
               (set! (-> font origin x)
-                    (- (+ center (* (/ delta 16384.0) half-width))
+                    (- (+ center (* (/ delta (if radar? 32768.0 16384.0)) half-width))
                        (* 0.5 (-> font width))))
               (set-scale! font 0.28)
-              (set! (-> font color) (if (< (fabs delta) 2048.0)
+              (set! (-> font color) (if (< (fabs (unwrap-angle *hero-desert-compass-heading*)) 2048.0)
                                        (font-color orange) (font-color default)))
               (print-game-text "N" font #f 44 (bucket-id hud-draw-pris2)))))))))
   (none)

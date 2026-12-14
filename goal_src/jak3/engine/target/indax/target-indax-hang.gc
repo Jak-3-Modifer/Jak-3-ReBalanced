@@ -52,7 +52,7 @@
           (set! *volcano-indax-1-earthquake-warning-finished?* #f)
           (set! *volcano-indax-1-earthquake-heavy?* #t)
           (set-time! *volcano-indax-1-earthquake-time*)
-          (activate! *camera-smush-control* 1638.4 15 60 1.0 0.9 (-> *display* camera-clock))
+          (activate! *camera-smush-control* 1638.4 15 (seconds 1) 1.0 0.9 (-> *display* camera-clock))
           (play-sound-file
             "sfx/intense_shake_sfx.flac"
             (the int (* 100.0 (-> *setting-control* user-current sfx-volume)))

@@ -43,7 +43,9 @@
 (define *hero-wascity-npc-shop-candidate-distance* (the-as float #x7f800000))
 (define *hero-wascity-npc-shop-open?* #f)
 (define *hero-wascity-npc-shop-slot* 0)
-(define *hero-wascity-npc-shop-manager-handle* (the-as handle #f))
+;; Symbol value slots are only 32 bits. Preserve both the ppointer and PID.
+(define *hero-wascity-npc-shop-manager-storage* (new 'static 'array handle 1))
+(set! (-> *hero-wascity-npc-shop-manager-storage* 0) (the-as handle #f))
 (define *hero-wascity-npc-shop-prompt* (the-as handle #f))
 (define *hero-wascity-npc-shop-trader* (the-as handle #f))
 (define *hero-wascity-npc-shop-resume-state* (the-as (state civilian) #f))
@@ -53,6 +55,10 @@
 (define *hero-wascity-npc-shop-world-trader?* #f)
 (define *hero-wascity-world-trader-prices* (new 'static 'array uint 15))
 (define *hero-wascity-world-trader-index* -1)
+(define *hero-wascity-trade-selection* 0)
+(define *hero-wascity-rob-pending?* #f)
+;; Visit-only prototype: no rewards or save-layout changes.
+(define *hero-wascity-alert?* #f)
 
 (defun hero-wascity-npc-shop-eligible? ((npc civilian))
   (and npc
@@ -159,6 +165,8 @@
   (none))
 
 (defun hero-wascity-npc-shop-close! ()
+  (set! *hero-wascity-rob-pending?* #f)
+  (set! *hero-wascity-trade-selection* 0)
   (when *hero-wascity-npc-shop-open?*
     (set! *hero-wascity-npc-shop-open?* #f)
     (when (not *hero-wascity-npc-shop-world-trader?*)
@@ -305,11 +313,12 @@
 
     (hero-wascity-npc-shop-draw-label font
       (cond
+        (*hero-wascity-rob-pending?* "Rob selected - exit to raise alert")
         (purchased? "Upgrade already owned.")
         ((not blueprint?) "Protection I blueprint required.")
         ((not funded?) "Insufficient resources - see red amounts.")
         (else "All requirements met. Ready to purchase."))
-      94 319 324 0.22
+      94 319 230 0.18
       (cond (purchased? (font-color green))
             (available? (font-color cyan))
             (else (font-color red))) #t)
@@ -321,6 +330,12 @@
       (cond (purchased? (font-color green))
             (available? (font-color cyan))
             (else (font-color menu-flag-off))) #t)
+    (hero-wascity-npc-shop-draw-label font
+      (if (= *hero-wascity-trade-selection* 1) "> Rob <" "Rob")
+      326 319 90 0.30
+      (if (= *hero-wascity-trade-selection* 1) (font-color cyan) (font-color white)) #t)
+    (hero-wascity-npc-shop-draw-label font "<PAD_DPAD_UP_DOWN> Select"
+      104 295 304 0.20 (font-color white) #t)
     (hero-wascity-npc-shop-draw-label font "<PAD_TRIANGLE>/<PAD_CIRCLE> Exit"
       252 342 166 0.26 (font-color white) #t))
   (none))
@@ -328,13 +343,288 @@
 ;; Hero Mode Fruit Stand ------------------------------------------------------
 ;; Food ownership is saved in GAME; prices and stock are intentionally only a
 ;; Wascity-visit offer and are regenerated after save load or Wascity unload.
+;; Fixed storage for the stand's session-only falling fruit game.
+(define *hero-fruit-game-open?* #f)
+(define *hero-fruit-game-over?* #f)
+(define *hero-fruit-game-board* (new 'static 'array int32 60))
+(define *hero-fruit-game-seen* (new 'static 'array int32 60))
+(define *hero-fruit-game-clear* (new 'static 'array int32 60))
+(define *hero-fruit-game-queue* (new 'static 'array int32 60))
+(define *hero-fruit-game-x* 2)
+(define *hero-fruit-game-y* 1)
+(define *hero-fruit-game-rotation* 0)
+(define *hero-fruit-game-first* 1)
+(define *hero-fruit-game-second* 1)
+(define *hero-fruit-game-score* 0)
+;; Rotation budget belongs to one run, not saved food/stand ownership.
+(define *hero-fruit-game-starting-moves* 15)
+(define *hero-fruit-game-maximum-moves* 30)
+(define *hero-fruit-game-rotation-cost* 1)
+(define *hero-fruit-game-horizontal-cost* 1)
+(define *hero-fruit-game-match-move-reward* 5)
+(define *hero-fruit-game-moves* *hero-fruit-game-starting-moves*)
+(define *hero-fruit-game-move-notice* 0)
+(define *hero-fruit-game-move-notice-time* (the-as time-frame 0))
+(define *hero-fruit-game-drop-time* (the-as time-frame 0))
+
+(defun hero-fruit-game-dx ((rotation int))
+  (case rotation ((1) 1) ((3) -1) (else 0)))
+(defun hero-fruit-game-dy ((rotation int))
+  (case rotation ((0) -1) ((2) 1) (else 0)))
+(defun hero-fruit-game-cell-free? ((x int) (y int))
+  (and (>= x 0) (< x 6) (>= y 0) (< y 10)
+       (zero? (-> *hero-fruit-game-board* (+ x (* y 6))))))
+(defun hero-fruit-game-fits? ((x int) (y int) (rotation int))
+  (and (hero-fruit-game-cell-free? x y)
+       (hero-fruit-game-cell-free? (+ x (hero-fruit-game-dx rotation))
+                                  (+ y (hero-fruit-game-dy rotation)))))
+(defun hero-fruit-game-spawn! ()
+  (set! *hero-fruit-game-x* 2)
+  (set! *hero-fruit-game-y* 1)
+  (set! *hero-fruit-game-rotation* 0)
+  (set! *hero-fruit-game-first* (+ 1 (rand-vu-int-count 4)))
+  (set! *hero-fruit-game-second* (+ 1 (rand-vu-int-count 4)))
+  (set! *hero-fruit-game-drop-time* (-> *display* real-clock frame-counter))
+  (set! *hero-fruit-game-over?* (not (hero-fruit-game-fits? 2 1 0)))
+  (none))
+(defun hero-fruit-game-reset! ()
+  (dotimes (index 60) (set! (-> *hero-fruit-game-board* index) 0))
+  (set! *hero-fruit-game-score* 0)
+  (set! *hero-fruit-game-moves* (max 0 (min *hero-fruit-game-maximum-moves* *hero-fruit-game-starting-moves*)))
+  (set! *hero-fruit-game-move-notice* 0)
+  (set! *hero-fruit-game-move-notice-time* 0)
+  (hero-fruit-game-spawn!)
+  (none))
+
+(defun hero-fruit-game-add-score! ((points int))
+  (let ((previous-rewards (/ *hero-fruit-game-score* 100)))
+    (+! *hero-fruit-game-score* points)
+    (set! *hero-fruit-game-high-score* (max *hero-fruit-game-high-score* *hero-fruit-game-score*))
+    (let ((orbs (- (/ *hero-fruit-game-score* 100) previous-rewards)))
+      (when (> orbs 0)
+        (give *game-info* 'skill (the float orbs) (the-as handle #f))
+        (ready-hud 'hud-skill -1)
+        (sound-play "skill-pickup"))))
+  (none))
+
+(defun hero-fruit-game-reward-moves! ((groups int))
+  ;; Called once after actual clears in each chain pass, never by HUD updates.
+  (let ((gained (- (min *hero-fruit-game-maximum-moves*
+                       (+ *hero-fruit-game-moves* (* groups *hero-fruit-game-match-move-reward*)))
+                  *hero-fruit-game-moves*)))
+    (when (> gained 0)
+      (+! *hero-fruit-game-moves* gained)
+      (set! *hero-fruit-game-move-notice* gained)
+      (set! *hero-fruit-game-move-notice-time* (-> *display* real-clock frame-counter))))
+  (none))
+
+(defun hero-fruit-game-resolve! ()
+  (let ((again #t) (chain 0) (groups 0))
+    (while again
+      (set! again #f)
+      (set! groups 0)
+      ;; Settle every column before searching for orthogonal groups.
+      (dotimes (x 6)
+        (let ((destination 9))
+          (dotimes (offset 10)
+            (let* ((y (- 9 offset)) (index (+ x (* y 6)))
+                   (fruit (-> *hero-fruit-game-board* index)))
+              (when (nonzero? fruit)
+                (set! (-> *hero-fruit-game-board* index) 0)
+                (set! (-> *hero-fruit-game-board* (+ x (* destination 6))) fruit)
+                (-! destination 1))))))
+      (dotimes (index 60)
+        (set! (-> *hero-fruit-game-seen* index) 0)
+        (set! (-> *hero-fruit-game-clear* index) 0))
+      (dotimes (seed 60)
+        (when (and (nonzero? (-> *hero-fruit-game-board* seed))
+                   (zero? (-> *hero-fruit-game-seen* seed)))
+          (let ((head 0) (count 1) (fruit (-> *hero-fruit-game-board* seed)))
+            (set! (-> *hero-fruit-game-queue* 0) seed)
+            (set! (-> *hero-fruit-game-seen* seed) 1)
+            (while (< head count)
+              (let ((cell (-> *hero-fruit-game-queue* head)))
+                (dotimes (direction 4)
+                  (let* ((x (+ (mod cell 6) (case direction ((0) -1) ((1) 1) (else 0))))
+                         (y (+ (/ cell 6) (case direction ((2) -1) ((3) 1) (else 0)))))
+                    (when (and (>= x 0) (< x 6) (>= y 0) (< y 10))
+                      (let ((neighbor (+ x (* y 6))))
+                        (when (and (= (-> *hero-fruit-game-board* neighbor) fruit)
+                                   (zero? (-> *hero-fruit-game-seen* neighbor)))
+                          (set! (-> *hero-fruit-game-seen* neighbor) 1)
+                          (set! (-> *hero-fruit-game-queue* count) neighbor)
+                          (+! count 1)))))))
+              (+! head 1))
+            (when (>= count 4)
+              ;; Flood-fill marks every member seen: one reward per distinct group.
+              (+! groups 1)
+              (set! again #t)
+              (dotimes (index count)
+                (set! (-> *hero-fruit-game-clear* (-> *hero-fruit-game-queue* index)) 1))))))
+      (when again
+        (+! chain 1)
+        (dotimes (index 60)
+          (when (nonzero? (-> *hero-fruit-game-clear* index))
+            (set! (-> *hero-fruit-game-board* index) 0)
+            (hero-fruit-game-add-score! (* 10 chain))))
+        (hero-fruit-game-reward-moves! groups)
+        (sound-play "menu-pick"))))
+  (none))
+
+(defun hero-fruit-game-step! ()
+  (if (hero-fruit-game-fits? *hero-fruit-game-x* (+ *hero-fruit-game-y* 1) *hero-fruit-game-rotation*)
+      (+! *hero-fruit-game-y* 1)
+      (begin
+        (set! (-> *hero-fruit-game-board* (+ *hero-fruit-game-x* (* *hero-fruit-game-y* 6))) *hero-fruit-game-first*)
+        (set! (-> *hero-fruit-game-board*
+                  (+ *hero-fruit-game-x* (hero-fruit-game-dx *hero-fruit-game-rotation*)
+                     (* (+ *hero-fruit-game-y* (hero-fruit-game-dy *hero-fruit-game-rotation*)) 6)))
+              *hero-fruit-game-second*)
+        (hero-fruit-game-resolve!)
+        (hero-fruit-game-spawn!)))
+  (none))
+
+(defun hero-fruit-game-draw-piece ((fruit int) (x int) (y int))
+  (let ((sprite (new 'stack 'hud-sprite)))
+    (set! (-> sprite tid) (the-as texture-id (lookup-texture-by-name "fruit1" "waswide-sprite" (the-as (pointer texture-page) #f))))
+    (set-vector! (-> sprite pos) (+ 184 (* x 24)) (+ 82 (* y 24)) #xffffff 1)
+    (set-vector! (-> sprite color)
+                 (case fruit ((2) 60) ((3) 55) (else 128))
+                 (case fruit ((1) 50) ((3) 95) (else 128))
+                 (case fruit ((1) 55) ((2) 65) ((4) 45) (else 128)) 128)
+    (set! (-> sprite scale-x) 0.6875)
+    (set! (-> sprite scale-y) 0.6875)
+    (with-dma-buffer-add-bucket ((buf (-> *display* frames (-> *display* on-screen) global-buf)) (bucket-id hud-draw-hud-alpha))
+      (draw sprite buf (-> *level* level-default) #t)))
+  (none))
+
+(defun hero-fruit-game-try-rotate! ()
+  ;; Only the player's rotation input calls this. Spawning stays free.
+  (when (and (not *hero-fruit-game-over?*)
+             (>= *hero-fruit-game-moves* *hero-fruit-game-rotation-cost*))
+    (let ((rotation (mod (+ *hero-fruit-game-rotation* 1) 4)))
+      (when (hero-fruit-game-fits? *hero-fruit-game-x* *hero-fruit-game-y* rotation)
+        (set! *hero-fruit-game-rotation* rotation)
+        (-! *hero-fruit-game-moves* *hero-fruit-game-rotation-cost*))))
+  (none))
+
+(defun hero-fruit-game-update! ()
+  (cond
+    (*hero-fruit-game-over?*
+     (when (cpad-pressed? 0 triangle)
+       (cpad-clear! 0 triangle)
+       (hero-fruit-game-reset!)))
+    (else
+     (when (cpad-pressed? 0 left right)
+       (let ((x (+ *hero-fruit-game-x* (if (cpad-pressed? 0 left) -1 1))))
+         (when (and (>= *hero-fruit-game-moves* *hero-fruit-game-horizontal-cost*)
+                    (hero-fruit-game-fits? x *hero-fruit-game-y* *hero-fruit-game-rotation*))
+           (set! *hero-fruit-game-x* x)
+           (-! *hero-fruit-game-moves* *hero-fruit-game-horizontal-cost*)))
+       (cpad-clear! 0 left right))
+     (when (cpad-pressed? 0 x)
+       (hero-fruit-game-try-rotate!)
+       (cpad-clear! 0 x))
+     (when (or (cpad-pressed? 0 down)
+               (>= (- (-> *display* real-clock frame-counter) *hero-fruit-game-drop-time*) (seconds 0.55)))
+       (cpad-clear! 0 down)
+       (hero-fruit-game-step!)
+       (set! *hero-fruit-game-drop-time* (-> *display* real-clock frame-counter)))))
+  (with-dma-buffer-add-bucket ((buf (-> *display* frames (-> *display* on-screen) global-buf)) (bucket-id hud-draw-hud-alpha))
+    (draw-sprite2d-xy buf 160 45 192 302 (new 'static 'rgba :r 16 :g 22 :b 26 :a 120) #x3fffff))
+  (dotimes (index 60)
+    (when (nonzero? (-> *hero-fruit-game-board* index))
+      (hero-fruit-game-draw-piece (-> *hero-fruit-game-board* index) (mod index 6) (/ index 6))))
+  (when (not *hero-fruit-game-over?*)
+    (hero-fruit-game-draw-piece *hero-fruit-game-first* *hero-fruit-game-x* *hero-fruit-game-y*)
+    (hero-fruit-game-draw-piece *hero-fruit-game-second*
+      (+ *hero-fruit-game-x* (hero-fruit-game-dx *hero-fruit-game-rotation*))
+      (+ *hero-fruit-game-y* (hero-fruit-game-dy *hero-fruit-game-rotation*))))
+  (let ((font (new 'stack 'font-context *font-default-matrix* 32 32 0.0 (font-color default) (font-flags shadow kerning))))
+    ;; Compact side text leaves the board and existing score/footer untouched.
+    (format (clear *temp-string*) "MOVES: ~D" *hero-fruit-game-moves*)
+    (hero-wascity-npc-shop-draw-label font *temp-string* 44 104 110 0.30
+      (cond ((zero? *hero-fruit-game-moves*) (font-color red))
+            ((<= *hero-fruit-game-moves* 5) (font-color yellow))
+            (else (font-color white))) #t)
+    (when (zero? *hero-fruit-game-moves*)
+      (hero-wascity-npc-shop-draw-label font "DROP ONLY" 44 125 110 0.22 (font-color red) #t))
+    (when (and (> *hero-fruit-game-move-notice* 0)
+               (< (- (-> *display* real-clock frame-counter) *hero-fruit-game-move-notice-time*) (seconds 1.2)))
+      (format (clear *temp-string*) "+~D MOVES" *hero-fruit-game-move-notice*)
+      (hero-wascity-npc-shop-draw-label font *temp-string* 44 150 110 0.26 (font-color green) #t))
+    (format (clear *temp-string*) "High Score ~D   Score ~D" *hero-fruit-game-high-score* *hero-fruit-game-score*)
+    (hero-wascity-npc-shop-draw-label font *temp-string* 140 48 232 0.35 (font-color default) #t)
+    (hero-wascity-npc-shop-draw-label font
+      (if *hero-fruit-game-over?* "Board Full - <PAD_TRIANGLE> Replay" "Rotate <PAD_X>")
+      96 346 320 0.35 (font-color default) #t)
+    (hero-wascity-npc-shop-draw-label font "<PAD_DPAD_LEFT><PAD_DPAD_RIGHT> Move  <PAD_DPAD_DOWN> Drop  Pause to Exit"
+      40 371 432 0.3 (font-color default) #t))
+  (none))
+
 (define *hero-fruit-shop-open?* #f)
 (define *hero-fruit-shop-first-frame?* #f)
 (define *hero-fruit-shop-selection* 0)
 (define *hero-fruit-shop-manager-handle* (the-as handle #f))
+(define *hero-fruit-shop-arrow-storage* (new 'static 'array handle 1))
+(define *hero-fruit-shop-marker-used?* #f)
 (define *hero-fruit-shop-position*
   (new 'static 'vector :x (meters 1806.81) :y (meters 29.80) :z (meters -339.73)))
 (define *hero-fruit-shop-radius* (meters 4))
+;; Offers are independent per market; purchased food remains one saved inventory.
+(define *hero-fruit-shop-stand* 0)
+(define *hero-fruit-shop-market-prices* (new 'static 'array int 36))
+(define *hero-fruit-shop-market-stock* (new 'static 'array int 36))
+(define *hero-fruit-shop-market-ready* (new 'static 'array int 6))
+;; Stand 1 remains the separately owned Fruit Match stand.
+(define *hero-fruit-shop-additional-positions*
+  (new 'static 'inline-array vector 5
+    (new 'static 'vector :x (meters 1759.8164) :y (meters 30.2252) :z (meters -328.5617))
+    (new 'static 'vector :x (meters 1749.9720) :y (meters 31.3434) :z (meters -312.7570))
+    (new 'static 'vector :x (meters 1765.8158) :y (meters 32.2135) :z (meters -304.6936))
+    (new 'static 'vector :x (meters 1776.9156) :y (meters 30.9313) :z (meters -313.9570))
+    (new 'static 'vector :x (meters 1789.9000) :y (meters 28.2364) :z (meters -343.9488))))
+(define *hero-fruit-stand-purchase-cost* 30.0)
+(define *hero-fruit-stand-purchase-position*
+  (new 'static 'vector :x (meters 1745.1794) :y (meters 29.6325) :z (meters -332.2675)))
+
+(defun hero-fruit-stand-in-area? ()
+  (and *target*
+       (= (level-status? *level* 'wascityb #f) 'active)
+       (<= (vector-vector-distance-squared (target-pos 0) *hero-fruit-stand-purchase-position*)
+           (square (meters 4)))))
+
+(defun hero-fruit-stand-draw-prompt ()
+  (let ((font (new 'stack 'font-context *font-default-matrix* 32 320 0.0
+                   (font-color default) (font-flags shadow kerning))))
+    (set-width! font 440)
+    (set-height! font 80)
+    (set-scale! font 0.7)
+    (set! (-> font flags) (font-flags shadow kerning large))
+    (cond
+      ((hero-fruit-stand-owned?)
+       (format (clear *temp-string*) "Press <PAD_TRIANGLE> to Play Fruit Match"))
+      ((< (-> *game-info* skill) *hero-fruit-stand-purchase-cost*)
+       (format (clear *temp-string*) "Buy Stand - Need ~D Orbs (Have ~D)"
+               (the int *hero-fruit-stand-purchase-cost*) (the int (-> *game-info* skill))))
+      (else
+       (format (clear *temp-string*) "Press <PAD_TRIANGLE> to Buy Stand - ~D Orbs"
+               (the int *hero-fruit-stand-purchase-cost*))))
+    (pc-encode-utf8-string *temp-string* *pc-encoded-temp-string*)
+    (print-game-text *pc-encoded-temp-string* font #f 44 (bucket-id hud-draw-hud-alpha)))
+  (none))
+
+(defun hero-fruit-stand-buy! ()
+  (when (not (hero-fruit-stand-owned?))
+    (if (>= (-> *game-info* skill) *hero-fruit-stand-purchase-cost*)
+        (begin
+          (give *game-info* 'skill (- *hero-fruit-stand-purchase-cost*) (the-as handle #f))
+          (logior! (-> *hero-npc-shop-info* purchases) #x200000)
+          (set! *hero-fruit-stand-income-time* 0)
+          (set! *hero-fruit-stand-last-clock* (-> *display* game-clock frame-counter))
+          (sound-play "menu-pick"))
+        (sound-play "menu-back")))
+  (none))
 
 (defun hero-fruit-shop-active-level? ()
   (or (= (level-status? *level* 'wascitya #f) 'active)
@@ -343,20 +633,36 @@
 (defun hero-fruit-shop-in-area? ()
   (and *target*
        (hero-fruit-shop-active-level?)
-       (<= (vector-vector-distance-squared (target-pos 0) *hero-fruit-shop-position*)
-           (square *hero-fruit-shop-radius*))))
+       (let ((nearest -1)
+             (distance (square *hero-fruit-shop-radius*))
+             (primary (vector-vector-distance-squared (target-pos 0) *hero-fruit-shop-position*)))
+         (when (<= primary distance) (set! nearest 0) (set! distance primary))
+         (dotimes (stand 5)
+           (let ((candidate (vector-vector-distance-squared (target-pos 0)
+                              (-> *hero-fruit-shop-additional-positions* stand))))
+             (when (< candidate distance)
+               (set! distance candidate)
+               (set! nearest (+ stand 1)))))
+         (when (>= nearest 0) (set! *hero-fruit-shop-stand* nearest))
+         (>= nearest 0))))
+
+(defun hero-fruit-shop-offer-index ((food int))
+  (+ (* *hero-fruit-shop-stand* 6) food))
 
 (defun hero-fruit-shop-ensure-offer! ()
   (when (not (-> *hero-fruit-shop-info* offer-active?))
-    (format #t "[fruit-shop] rolling offer~%")
+    ;; game-save.gc already clears this flag on load. Invalidate all markets,
+    ;; without touching the independently saved owned-food quantities.
+    (dotimes (stand 6) (set! (-> *hero-fruit-shop-market-ready* stand) 0))
+    (set! (-> *hero-fruit-shop-info* offer-active?) #t))
+  (when (zero? (-> *hero-fruit-shop-market-ready* *hero-fruit-shop-stand*))
     (dotimes (food 6)
       ;; rand-vu-int-range includes both ends.
-      (set! (-> *hero-fruit-shop-info* prices food)
-            (the-as uint (rand-vu-int-range 1 10)))
-      (set! (-> *hero-fruit-shop-info* stock food)
-            (the-as uint (rand-vu-int-range 1 5))))
-    (set! (-> *hero-fruit-shop-info* offer-active?) #t)
-    (format #t "[fruit-shop] offer ready~%"))
+      (set! (-> *hero-fruit-shop-market-prices* (hero-fruit-shop-offer-index food))
+            (rand-vu-int-range 25 50))
+      (set! (-> *hero-fruit-shop-market-stock* (hero-fruit-shop-offer-index food))
+            (rand-vu-int-range 1 5)))
+    (set! (-> *hero-fruit-shop-market-ready* *hero-fruit-shop-stand*) 1))
   (none))
 
 (defun hero-fruit-shop-name ((food int))
@@ -367,9 +673,9 @@
 (defun hero-fruit-shop-effect ((food int))
   (case food
     ((0) "+1 HP")
-    ((1) "1 sec immunity + 88% first jump")
-    ((2) "1 sec immunity + 30% punch travel")
-    ((3) "1 sec immunity")
+    ((1) "1 sec 30% damage reduction + 88% first jump")
+    ((2) "1 sec 30% damage reduction + 30% punch travel")
+    ((3) "1 sec 30% damage reduction")
     ((4) "30% damage reduction for 2 sec")
     (else "30% damage reduction + 35% melee for 1 sec")))
 
@@ -403,13 +709,13 @@
     (hero-wascity-npc-shop-draw-label font "SKILL" 334 113 74 0.22 (font-color menu-flag-off) #t)
     (dotimes (food 6)
       (let ((y (+ 128 (* food 31)))
-            (sold-out? (zero? (-> *hero-fruit-shop-info* stock food))))
+            (sold-out? (zero? (-> *hero-fruit-shop-market-stock* (hero-fruit-shop-offer-index food)))))
         (hero-wascity-npc-shop-draw-label font (hero-fruit-shop-name food) 98 y 150 0.29
           (if sold-out? (font-color menu-flag-off) (font-color white)) #f)
-        (format (clear *temp-string*) "~D" (-> *hero-fruit-shop-info* stock food))
+        (format (clear *temp-string*) "~D" (-> *hero-fruit-shop-market-stock* (hero-fruit-shop-offer-index food)))
         (hero-wascity-npc-shop-draw-label font *temp-string* 260 y 58 0.29
           (if sold-out? (font-color red) (font-color green)) #t)
-        (format (clear *temp-string*) "~D" (-> *hero-fruit-shop-info* prices food))
+        (format (clear *temp-string*) "~D" (-> *hero-fruit-shop-market-prices* (hero-fruit-shop-offer-index food)))
         (hero-wascity-npc-shop-draw-label font *temp-string* 334 y 74 0.29 (font-color white) #t)))
     (hero-wascity-npc-shop-draw-label font (hero-fruit-shop-effect *hero-fruit-shop-selection*)
       90 318 332 0.20 (font-color menu-flag-off) #t)
@@ -421,20 +727,25 @@
 (defun hero-fruit-shop-buy! ()
   (let ((food *hero-fruit-shop-selection*))
     (cond
-      ((zero? (-> *hero-fruit-shop-info* stock food)) (sound-play "menu-back"))
-      ((< (-> *game-info* skill) (the float (-> *hero-fruit-shop-info* prices food)))
+      ((zero? (-> *hero-fruit-shop-market-stock* (hero-fruit-shop-offer-index food))) (sound-play "menu-back"))
+      ((< (-> *game-info* skill) (the float (-> *hero-fruit-shop-market-prices* (hero-fruit-shop-offer-index food))))
        (sound-play "menu-back"))
       (else
-       (give *game-info* 'skill (- (the float (-> *hero-fruit-shop-info* prices food)))
+       (give *game-info* 'skill (- (the float (-> *hero-fruit-shop-market-prices* (hero-fruit-shop-offer-index food))))
              (the-as handle #f))
-       (-! (-> *hero-fruit-shop-info* stock food) 1)
+       (-! (-> *hero-fruit-shop-market-stock* (hero-fruit-shop-offer-index food)) 1)
        (+! (-> *hero-fruit-shop-info* owned food) 1)
        (sound-play "menu-pick"))))
   (none))
 
-(defun hero-fruit-shop-close! ()
+(defun hero-fruit-shop-close! ((owner process))
   (when *hero-fruit-shop-open?*
+    (when *hero-fruit-game-open?*
+      (stop-main-music)
+      (remove-setting *setting-control* owner 'music)
+      (apply-settings *setting-control*))
     (set! *hero-fruit-shop-open?* #f)
+    (set! *hero-fruit-game-open?* #f)
     (set! *hero-fruit-shop-first-frame?* #f)
     (set! *popup-menu-open* #f)
     (when (= *master-mode* 'menu) (set-master-mode 'game)))
@@ -442,17 +753,56 @@
 
 (deftype hero-fruit-shop-manager (process) () (:state-methods idle))
 
+(defun hero-fruit-shop-remove-marker! ()
+  (let ((arrow (handle->process (-> *hero-fruit-shop-arrow-storage* 0))))
+    (when arrow (send-event arrow 'die)))
+  (set! (-> *hero-fruit-shop-arrow-storage* 0) (the-as handle #f))
+  (none))
+
+(defun hero-fruit-shop-update-marker! ((owner process))
+  (if (and (not *hero-fruit-shop-marker-used?*)
+           (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+           (task-node-closed? (game-task-node wascity-pre-game-resolution))
+           (hero-fruit-shop-active-level?))
+      (when (not (handle->process (-> *hero-fruit-shop-arrow-storage* 0)))
+        (let ((params (new 'stack 'task-arrow-params)))
+          (vector-copy! (-> params pos) *hero-fruit-shop-position*)
+          (quaternion-identity! (-> params quat))
+          (set! (-> params flags) (task-arrow-flags taf5 taf8))
+          (set! (-> params map-icon) (the-as uint 12))
+          (let ((arrow (task-arrow-spawn params owner)))
+            (when arrow
+              (set! (-> *hero-fruit-shop-arrow-storage* 0) (process->handle arrow))))))
+      (hero-fruit-shop-remove-marker!))
+  (none))
+
+(defmethod deactivate ((this hero-fruit-shop-manager))
+  (hero-fruit-shop-remove-marker!)
+  (hero-fruit-shop-close! this)
+  (call-parent-method this)
+  (none))
+
 (defstate idle (hero-fruit-shop-manager)
   :virtual #t
   :trans (behavior ()
+    (when (and *hero-fruit-shop-open?* (not *hero-fruit-game-open?*)
+               (not (-> *hero-fruit-shop-info* offer-active?)))
+      (hero-fruit-shop-close! self))
+    (hero-fruit-shop-update-marker! self)
     (cond
       ((not (and (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
                  (hero-fruit-shop-active-level?)))
-       (hero-fruit-shop-close!))
+       (hero-fruit-shop-close! self))
+      ((and *hero-fruit-shop-open?* *hero-fruit-game-open?*)
+       (if (or (!= *master-mode* 'menu) (not *popup-menu-open*) (cpad-pressed? 0 start))
+           (begin (cpad-clear! 0 start) (hero-fruit-shop-close! self))
+           (begin
+             (main-music-volume (the int (* 38.0 (-> *setting-control* user-current music-volume))))
+             (hero-fruit-game-update!))))
       (*hero-fruit-shop-open?*
        (cond
          ((or (!= *master-mode* 'menu) (not *popup-menu-open*))
-          (hero-fruit-shop-close!))
+          (hero-fruit-shop-close! self))
          (else
           (when *hero-fruit-shop-first-frame?*
             (format #t "[fruit-shop] drawing first menu frame~%"))
@@ -463,7 +813,7 @@
           (cond
             ((cpad-pressed? 0 triangle circle select)
              (cpad-clear! 0 triangle circle select)
-             (hero-fruit-shop-close!))
+             (hero-fruit-shop-close! self))
             ((cpad-pressed? 0 up l-analog-up)
              (set! *hero-fruit-shop-selection* (mod (+ *hero-fruit-shop-selection* 5) 6))
              (cpad-clear! 0 up l-analog-up)
@@ -479,6 +829,27 @@
             (not *popup-menu-open*)
             (not *hero-wascity-npc-shop-open?*)
             (hero-wascity-npc-shop-player-ready?)
+            (hero-fruit-stand-in-area?))
+       (when (can-display-query? self "fruit-stand-purchase" -99.0)
+         (hero-fruit-stand-draw-prompt)
+         (when (cpad-pressed? 0 triangle)
+           (cpad-clear! 0 triangle)
+           (if (hero-fruit-stand-owned?)
+               (begin
+                 (hero-fruit-game-reset!)
+                 (set! *hero-fruit-game-open?* #t)
+                 (set! *hero-fruit-shop-open?* #t)
+                 (set! *popup-menu-open* #t)
+                 (set-master-mode 'menu)
+                 (add-setting! 'music #f 0.0 0)
+                 (apply-settings *setting-control*)
+                 (play-main-music "music/haunted_fruit_match.flac"
+                   (the int (* 38.0 (-> *setting-control* user-current music-volume)))))
+               (hero-fruit-stand-buy!)))))
+      ((and (= *master-mode* 'game)
+            (not *popup-menu-open*)
+            (not *hero-wascity-npc-shop-open?*)
+            (hero-wascity-npc-shop-player-ready?)
             (hero-fruit-shop-in-area?))
        (hero-fruit-shop-ensure-offer!)
        (when (can-display-query? self "fruit-shop" -99.0)
@@ -486,6 +857,8 @@
          (when (cpad-pressed? 0 triangle)
            (format #t "[fruit-shop] opening menu~%")
            (cpad-clear! 0 triangle)
+           (set! *hero-fruit-shop-marker-used?* #t)
+           (hero-fruit-shop-remove-marker!)
            (set! *hero-fruit-shop-open?* #t)
            (set! *hero-fruit-shop-first-frame?* #t)
            (set! *hero-fruit-shop-selection* 0)
@@ -493,18 +866,29 @@
            (set-master-mode 'menu)
            (format #t "[fruit-shop] menu mode entered~%")
            (sound-play "menu-pick"))))
-       (else (hero-fruit-shop-close!))))
+       (else (hero-fruit-shop-close! self))))
   :code sleep-code)
 
 (defbehavior hero-fruit-shop-manager-init-by-other hero-fruit-shop-manager ()
+  (set! *hero-fruit-shop-marker-used?* #f)
+  (set! (-> *hero-fruit-shop-arrow-storage* 0) (the-as handle #f))
   (process-mask-clear! (-> self mask) menu pause)
   (set! *hero-fruit-shop-manager-handle* (process->handle self))
   (format #t "[fruit-shop] manager started~%")
   (go-virtual idle))
 
 (defun hero-fruit-shop-start ()
-  (when (not (handle->process *hero-fruit-shop-manager-handle*))
-    (process-spawn hero-fruit-shop-manager :name "hero-fruit-shop" :to *entity-pool*))
+  (when (and (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+             (not (handle->process *hero-fruit-shop-manager-handle*)))
+    ;; Publish the handle immediately: the init behavior may not run until later.
+    ;; Adopt an existing manager before allocating, including after save reload.
+    (let ((manager (as-type (process-by-name "hero-fruit-shop" *active-pool*)
+                            hero-fruit-shop-manager)))
+      (if manager
+          (set! *hero-fruit-shop-manager-handle* (process->handle manager))
+          (let ((created (process-spawn hero-fruit-shop-manager :name "hero-fruit-shop" :to *entity-pool*)))
+            (when created
+              (set! *hero-fruit-shop-manager-handle* (process->handle created)))))))
   (none))
 
 (defun hero-wascity-npc-shop-buy! ()
@@ -575,6 +959,8 @@
               (if trader (process->handle trader) (the-as handle #f)))
         (set! *hero-wascity-npc-shop-world-trader?* #t)
         (set! *hero-wascity-npc-shop-open?* #t)
+               (set! *hero-wascity-trade-selection* 0)
+               (set! *hero-wascity-rob-pending?* #f)
         ;; Opening the shop dismisses its beacon for this Wascity visit.
         (set! *hero-wascity-trade-marker-used?* #t)
         (let ((arrow (handle->process (-> *hero-wascity-trade-arrow-storage* 0))))
@@ -660,10 +1046,19 @@
             (cond
               ((cpad-pressed? 0 triangle circle select)
                (cpad-clear! 0 triangle circle select)
+               (when (and *hero-wascity-rob-pending?*
+                          (logtest? (-> *game-info* secrets) (game-secrets hero-mode)))
+                 (set! *hero-wascity-alert?* #t)
+                 (format #t "[wascity-alert] robbery confirmed on menu exit~%"))
                (hero-wascity-npc-shop-close!))
+              ((cpad-pressed? 0 up down)
+               (set! *hero-wascity-trade-selection* (- 1 *hero-wascity-trade-selection*))
+               (cpad-clear! 0 up down))
               ((cpad-pressed? 0 x)
                (cpad-clear! 0 x)
-               (hero-wascity-npc-shop-buy!)))))))
+               (if (= *hero-wascity-trade-selection* 1)
+                   (set! *hero-wascity-rob-pending?* #t)
+                   (hero-wascity-npc-shop-buy!))))))))
       ((and (= *master-mode* 'game) (not *popup-menu-open*)
             (task-node-closed? (game-task-node wascity-bbush-get-to-23-resolution))
             (hero-wascity-npc-shop-in-area?))
@@ -709,6 +1104,8 @@
                      (logtest? (-> npc mask) (process-mask menu)))
                (set! *hero-wascity-npc-shop-slot* (mod (+ (the int (-> npc traffic-id)) 8) 8))
                (set! *hero-wascity-npc-shop-open?* #t)
+               (set! *hero-wascity-trade-selection* 0)
+               (set! *hero-wascity-rob-pending?* #f)
                (send-event npc 'hero-trade)
                (set! *popup-menu-open* #t)
                (set-master-mode 'menu)
@@ -724,18 +1121,24 @@
   (set! *hero-wascity-trade-marker-used?* #f)
   (set! (-> *hero-wascity-trade-arrow-storage* 0) (the-as handle #f))
   (process-mask-clear! (-> self mask) menu pause)
-  (set! *hero-wascity-npc-shop-manager-handle* (process->handle self))
+  (set! (-> *hero-wascity-npc-shop-manager-storage* 0) (process->handle self))
   (format #t "[npc-trade] manager started (interaction v2)~%")
   (go-virtual idle))
 
 (defun hero-wascity-npc-shop-start ()
   (hero-fruit-shop-start)
-  (when (not (handle->process *hero-wascity-npc-shop-manager-handle*))
-    (let ((manager (as-type (process-by-name "hero-wascity-npc-shop" *active-pool*)
-                            hero-wascity-npc-shop-manager)))
-      (if manager
-          (set! *hero-wascity-npc-shop-manager-handle* (process->handle manager))
-          (process-spawn hero-wascity-npc-shop-manager :name "hero-wascity-npc-shop" :to *entity-pool*))))
+  ;; A freed ppointer can contain zero, which is truthy in GOAL. Do not let a
+  ;; null or stale manager reference suppress recovery after reset-actors.
+  (let ((cached (handle->process (-> *hero-wascity-npc-shop-manager-storage* 0))))
+    (unless (and cached (nonzero? cached) (type? cached hero-wascity-npc-shop-manager))
+      (let ((manager (as-type (process-by-name "hero-wascity-npc-shop" *active-pool*)
+                              hero-wascity-npc-shop-manager)))
+        (if manager
+            (set! (-> *hero-wascity-npc-shop-manager-storage* 0) (process->handle manager))
+            (let ((created (process-spawn hero-wascity-npc-shop-manager :name "hero-wascity-npc-shop" :to *entity-pool*)))
+              ;; Publish before the delayed init behavior runs; recovery is per frame.
+              (when created
+                (set! (-> *hero-wascity-npc-shop-manager-storage* 0) (process->handle created))))))))
   ;; The bush already calls start while available, before accepting Triangle.
   ;; An existing offer survives manager restarts, menu closes and short walks.
   (when (and (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
@@ -745,13 +1148,17 @@
   (none))
 
 (defun hero-wascity-npc-shop-stop ()
+  (set! *hero-wascity-alert?* #f)
+  ;; Both market and Fruit Match share the fruit manager and its menu cleanup.
+  (kill-by-type hero-fruit-shop-manager *active-pool*)
+  (set! *hero-fruit-shop-manager-handle* (the-as handle #f))
   (hero-wascity-npc-shop-close!)
   (set! *hero-burning-bush-trader-price* (the-as uint 0))
   (set! *hero-wascity-npc-shop-candidate* (the-as handle #f))
   (set! *hero-wascity-npc-shop-candidate-distance* (the-as float #x7f800000))
   (kill-by-type hero-wascity-npc-shop-manager *active-pool*)
   (set! (-> *hero-wascity-trade-arrow-storage* 0) (the-as handle #f))
-  (set! *hero-wascity-npc-shop-manager-handle* (the-as handle #f))
+  (set! (-> *hero-wascity-npc-shop-manager-storage* 0) (the-as handle #f))
   (set! *hero-wascity-npc-shop-registered?* #f)
   (set! *hero-wascity-npc-shop-world-trader?* #f)
   (set! *hero-wascity-world-trader-index* -1)
@@ -764,6 +1171,25 @@
   (let ((parent-post (method-of-type citizen enemy-common-post)))
     (parent-post this))
   (hero-wascity-npc-shop-register! this)
+  ;; Newly streamed combat-capable Wastelanders join the alert via native AI.
+  ;; Do not interrupt mission actors, hit/death reactions, or cutscenes.
+  (when (and *hero-wascity-alert?*
+             (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+             (= *master-mode* 'game) *target*
+             (-> this nav)
+             (>= (-> *display* base-clock frame-counter) (-> *game-info* blackout-time))
+             (>= (-> *display* base-clock frame-counter) (-> *game-info* letterbox-time))
+             (not (focus-test? *target* dead inactive disable teleporting))
+             (> (-> this hit-points) 0.0)
+             (not (focus-test? this dead inactive disable grabbed hit))
+             (not (logtest? (-> this flags) (citizen-flag in-mission in-formation))))
+    (set! (-> this mad-level) (fmax 2.0 (-> this mad-level)))
+    (when (and (-> this next-state)
+               (or (= (-> this next-state name) 'active)
+                   (= (-> this next-state name) 'wait)
+                   (= (-> this next-state name) 'standing)
+                   (= (-> this next-state name) 'panic)))
+      (send-event this 'hero-city-alert)))
   (none))
 
 
@@ -864,6 +1290,16 @@
 (defmethod event-handler ((this wlander) (arg0 process) (arg1 int) (arg2 symbol) (arg3 event-message-block))
   "Commmon handler for events."
   (case arg2
+    (('hero-city-alert)
+     (when (and *hero-wascity-alert?* *target*
+                (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+                (> (-> this hit-points) 0.0)
+                (not (logtest? (-> this flags) (citizen-flag in-mission in-formation))))
+       (set-focus! this *target* (the-as enemy-aware #f))
+       (set! (-> this mad-level) (fmax 2.0 (-> this mad-level)))
+       (logior! (-> this flags) (citizen-flag hostile))
+       (go (method-of-object this hostile)))
+     #t)
     (('help)
      (let ((v1-1 (-> arg3 param 0))
            (f0-0 (the-as float (-> arg3 param 1)))
@@ -1242,7 +1678,8 @@
           ((= (-> s4-0 type) target)
            (let ((s3-4 (-> this target-pos)))
              (let ((s2-1 (get-trans (the-as process-focusable s4-0) 3)))
-               (let ((v1-17 (* 0.2 (vector-length (get-transv (the-as process-focusable s4-0))))))
+               (let ((v1-17 (* (if (logtest? (-> *game-info* secrets) (game-secrets hero-mode)) 0.05 0.2)
+                               (vector-length (get-transv (the-as process-focusable s4-0))))))
                  (.mov vf7 v1-17)
                  )
                (.lvf vf5 (&-> s5-1 quad))

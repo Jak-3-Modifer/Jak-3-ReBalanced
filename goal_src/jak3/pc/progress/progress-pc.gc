@@ -142,7 +142,7 @@
   (none)
   )
 
-(defun turtle-tuning-update! ()
+(defun legacy-turtle-tuning-update! ()
   (if (not (turtle-tuning-pause-eligible?))
       (begin
         (v-turtle-tuning-close!)
@@ -201,7 +201,7 @@
   (none)
   )
 
-(defun turtle-tuning-draw! ()
+(defun legacy-turtle-tuning-draw! ()
   (let ((font (new 'stack 'font-context *font-default-matrix* 0 0 0.0
                    (font-color default) (font-flags shadow kerning large))))
     (set-width! font 470)
@@ -260,6 +260,1958 @@
         (none)))
   (none)
   )
+
+;; Garage V2 owns named suspension and engine values. Draft edits never reach physics
+;; until Apply copies them into the session profile in GAME.
+(define *v-turtle-garage-selection* 0)
+(define *v-turtle-garage-page* 0)
+(define *v-turtle-garage-info-open?* #f)
+(define *v-turtle-garage-custom-confirm?* #f)
+
+(defun v-turtle-garage-parameter-count ()
+  (case *v-turtle-garage-page* ((0) 6) ((1) 7) ((4 5) 8) (else 6)))
+
+(defun v-turtle-garage-copy-auto-shift! ((destination v-turtle-garage-auto-shift)
+                                       (source v-turtle-garage-auto-shift))
+  (set! (-> destination upshift-rpm) (-> source upshift-rpm))
+  (set! (-> destination downshift-rpm) (-> source downshift-rpm))
+  (set! (-> destination response) (-> source response))
+  (none))
+
+(defun v-turtle-garage-copy-transmission! ((destination v-turtle-garage-transmission)
+                                         (source v-turtle-garage-transmission))
+  (set! (-> destination final-drive) (-> source final-drive))
+  (set! (-> destination first) (-> source first))
+  (set! (-> destination second) (-> source second))
+  (set! (-> destination third) (-> source third))
+  (set! (-> destination fourth) (-> source fourth))
+  (none))
+
+(defun v-turtle-garage-copy-tires! ((destination v-turtle-garage-tires) (source v-turtle-garage-tires))
+  (set! (-> destination front-psi) (-> source front-psi))
+  (set! (-> destination rear-psi) (-> source rear-psi))
+  (set! (-> destination front-camber) (-> source front-camber))
+  (set! (-> destination rear-camber) (-> source rear-camber))
+  (set! (-> destination front-toe) (-> source front-toe))
+  (set! (-> destination rear-toe) (-> source rear-toe))
+  (none))
+
+(defun v-turtle-garage-copy-brakes! ((destination v-turtle-garage-brakes) (source v-turtle-garage-brakes))
+  (set! (-> destination front-bias) (-> source front-bias))
+  (set! (-> destination front-torque) (-> source front-torque))
+  (set! (-> destination rear-torque) (-> source rear-torque))
+  (set! (-> destination pedal-response) (-> source pedal-response))
+  (set! (-> destination abs-mode) (-> source abs-mode))
+  (set! (-> destination handbrake-strength) (-> source handbrake-strength))
+  (none))
+
+(defun v-turtle-garage-copy-engine! ((destination v-turtle-garage-engine) (source v-turtle-garage-engine))
+  (set! (-> destination max-rpm) (-> source max-rpm))
+  (set! (-> destination idle-rpm) (-> source idle-rpm))
+  (set! (-> destination peak-torque-rpm) (-> source peak-torque-rpm))
+  (set! (-> destination powerband-width) (-> source powerband-width))
+  (set! (-> destination inertia) (-> source inertia))
+  (set! (-> destination drag) (-> source drag))
+  (set! (-> destination throttle-response) (-> source throttle-response))
+  (none))
+
+(defun v-turtle-garage-copy! ((destination v-turtle-garage-suspension) (source v-turtle-garage-suspension))
+  (set! (-> destination front-spring) (-> source front-spring))
+  (set! (-> destination rear-spring) (-> source rear-spring))
+  (set! (-> destination front-compression-damping) (-> source front-compression-damping))
+  (set! (-> destination rear-compression-damping) (-> source rear-compression-damping))
+  (set! (-> destination rebound-damping) (-> source rebound-damping))
+  (set! (-> destination ride-height) (-> source ride-height))
+  (none))
+
+(defun v-turtle-garage-copy-profile! ((destination v-turtle-garage-profile) (source v-turtle-garage-profile))
+  (v-turtle-garage-copy! (-> destination suspension) (-> source suspension))
+  (v-turtle-garage-copy-engine! (-> destination engine) (-> source engine))
+  (v-turtle-garage-copy-brakes! (-> destination brakes) (-> source brakes))
+  (v-turtle-garage-copy-tires! (-> destination tires) (-> source tires))
+  (v-turtle-garage-copy-transmission! (-> destination transmission) (-> source transmission))
+  (v-turtle-garage-copy-auto-shift! (-> destination automatic) (-> source automatic))
+  (none))
+
+(defun v-turtle-garage-profile-equal? ((a v-turtle-garage-profile) (b v-turtle-garage-profile))
+  (and
+    (= (-> a suspension front-spring) (-> b suspension front-spring))
+    (= (-> a suspension rear-spring) (-> b suspension rear-spring))
+    (= (-> a suspension front-compression-damping) (-> b suspension front-compression-damping))
+    (= (-> a suspension rear-compression-damping) (-> b suspension rear-compression-damping))
+    (= (-> a suspension rebound-damping) (-> b suspension rebound-damping))
+    (= (-> a suspension ride-height) (-> b suspension ride-height))
+    (= (-> a engine max-rpm) (-> b engine max-rpm))
+    (= (-> a engine idle-rpm) (-> b engine idle-rpm))
+    (= (-> a engine peak-torque-rpm) (-> b engine peak-torque-rpm))
+    (= (-> a engine powerband-width) (-> b engine powerband-width))
+    (= (-> a engine inertia) (-> b engine inertia))
+    (= (-> a engine drag) (-> b engine drag))
+    (= (-> a engine throttle-response) (-> b engine throttle-response))
+    (= (-> a brakes front-bias) (-> b brakes front-bias))
+    (= (-> a brakes front-torque) (-> b brakes front-torque))
+    (= (-> a brakes rear-torque) (-> b brakes rear-torque))
+    (= (-> a brakes pedal-response) (-> b brakes pedal-response))
+    (= (-> a brakes abs-mode) (-> b brakes abs-mode))
+    (= (-> a brakes handbrake-strength) (-> b brakes handbrake-strength))
+    (= (-> a tires front-psi) (-> b tires front-psi))
+    (= (-> a tires rear-psi) (-> b tires rear-psi))
+    (= (-> a tires front-camber) (-> b tires front-camber))
+    (= (-> a tires rear-camber) (-> b tires rear-camber))
+    (= (-> a tires front-toe) (-> b tires front-toe))
+    (= (-> a tires rear-toe) (-> b tires rear-toe))
+    (= (-> a transmission final-drive) (-> b transmission final-drive))
+    (= (-> a transmission first) (-> b transmission first))
+    (= (-> a transmission second) (-> b transmission second))
+    (= (-> a transmission third) (-> b transmission third))
+    (= (-> a transmission fourth) (-> b transmission fourth))
+    (= (-> a automatic upshift-rpm) (-> b automatic upshift-rpm))
+    (= (-> a automatic downshift-rpm) (-> b automatic downshift-rpm))
+    (= (-> a automatic response) (-> b automatic response))))
+
+(defun v-turtle-garage-preset-name ((id int))
+  (case id ((-2) "STOCK") ((-1) "MODIFIED") ((0) "OFF-ROAD") ((1) "SPORT")
+    ((2) "TOUGE") ((3) "TOP SPEED") (else "CUSTOM")))
+
+(defun v-turtle-garage-preset-source ((id int))
+  (cond ((= id -2) *v-turtle-garage-stock-profile*)
+        ((= id 4) *v-turtle-garage-custom-profile*)
+        (else (-> *v-turtle-garage-presets* data id))))
+
+(defun v-turtle-garage-refresh-draft-preset! ()
+  (when (and (!= *v-turtle-garage-draft-preset* -1)
+             (not (v-turtle-garage-profile-equal? *v-turtle-garage-draft-profile*
+                    (v-turtle-garage-preset-source *v-turtle-garage-draft-preset*))))
+    (set! *v-turtle-garage-draft-preset* -1))
+  (none))
+
+(defun v-turtle-garage-preview-preset! ((id int))
+  (when (or (!= id 4) *v-turtle-garage-custom-saved?*)
+    (v-turtle-garage-copy-profile! *v-turtle-garage-draft-profile* (v-turtle-garage-preset-source id))
+    (set! *v-turtle-garage-draft-preset* id)
+    (sound-play "menu-pick"))
+  (none))
+
+(defun v-turtle-garage-save-custom! ()
+  ;; Explicitly save APPLIED data, never a pending preview or draft edit.
+  (v-turtle-garage-copy-profile! *v-turtle-garage-custom-profile* *v-turtle-garage-applied-profile*)
+  (set! *v-turtle-garage-custom-saved?* #t)
+  (set! *v-turtle-garage-custom-confirm?* #f)
+  ;; Replacing the slot must not mislabel a different pending Custom preview.
+  (v-turtle-garage-refresh-draft-preset!)
+  (sound-play "menu-pick")
+  (none))
+
+(defun v-turtle-garage-preset-action! ()
+  (case *v-turtle-garage-selection*
+    ((0 1 2 3 4) (v-turtle-garage-preview-preset! *v-turtle-garage-selection*))
+    ((5) (if *v-turtle-garage-custom-saved?*
+             (set! *v-turtle-garage-custom-confirm?* #t)
+             (v-turtle-garage-save-custom!)))
+    ((6)
+     (if *v-turtle-garage-custom-saved?*
+         (v-turtle-garage-preview-preset! 4)
+         (begin
+           (v-turtle-garage-copy-profile! *v-turtle-garage-draft-profile* *v-turtle-garage-applied-profile*)
+           (set! *v-turtle-garage-draft-preset* -1)))
+     (set! *v-turtle-garage-page* 0)
+     (set! *v-turtle-garage-selection* 0))
+    ((7) (v-turtle-garage-preview-preset! 4)))
+  (none))
+
+(defun v-turtle-garage-open! ()
+  (set! *v-turtle-garage-custom-confirm?* #f)
+  (when (and (!= *v-turtle-garage-active-preset* -1)
+             (not (v-turtle-garage-profile-equal? *v-turtle-garage-applied-profile*
+                    (v-turtle-garage-preset-source *v-turtle-garage-active-preset*))))
+    (set! *v-turtle-garage-active-preset* -1))
+  (set! *v-turtle-garage-draft-preset* *v-turtle-garage-active-preset*)
+  (v-turtle-garage-copy-auto-shift! *v-turtle-garage-auto-shift-draft*
+                                   *v-turtle-garage-auto-shift-applied*)
+  (v-turtle-garage-copy-transmission! *v-turtle-garage-transmission-draft*
+                                     *v-turtle-garage-transmission-applied*)
+  (v-turtle-garage-copy-tires! *v-turtle-garage-tires-draft* *v-turtle-garage-tires-applied*)
+  (set! *v-turtle-garage-info-open?* #f)
+  (v-turtle-garage-copy-brakes! *v-turtle-garage-brakes-draft* *v-turtle-garage-brakes-applied*)
+  (v-turtle-garage-copy-engine! *v-turtle-garage-engine-draft* *v-turtle-garage-engine-applied*)
+  (set! *v-turtle-garage-page* 0)
+  (v-turtle-garage-copy! *v-turtle-garage-draft* *v-turtle-garage-applied*)
+  (set! *v-turtle-garage-selection* 0)
+  (set! *v-turtle-garage-open?* #t)
+  (set! *v-turtle-tuning-menu-open?* #t)
+  (none))
+
+(defun v-turtle-garage-suspension-defaults! ()
+  (set! (-> *v-turtle-garage-draft* front-spring) 0.6)
+  (set! (-> *v-turtle-garage-draft* rear-spring) 0.7)
+  (set! (-> *v-turtle-garage-draft* front-compression-damping) 0.4)
+  (set! (-> *v-turtle-garage-draft* rear-compression-damping) 0.4)
+  (set! (-> *v-turtle-garage-draft* rebound-damping) 0.0)
+  (set! (-> *v-turtle-garage-draft* ride-height) 0.0)
+  (none))
+
+(defun v-turtle-garage-defaults! ()
+  (case *v-turtle-garage-page*
+    ((0) (v-turtle-garage-suspension-defaults!))
+    ((1)
+     (let ((profile *v-turtle-garage-engine-draft*))
+       (set! (-> profile max-rpm) 6000.0)
+       (set! (-> profile idle-rpm) 900.0)
+       (set! (-> profile peak-torque-rpm) 3200.0)
+       (set! (-> profile powerband-width) 4000.0)
+       (set! (-> profile inertia) 8192.0)
+       (set! (-> profile drag) 0.2)
+       (set! (-> profile throttle-response) 8.0)))
+    ((2)
+     (let ((profile *v-turtle-garage-brakes-draft*))
+       (set! (-> profile front-bias) 53.333332)
+       (set! (-> profile front-torque) 100.0)
+       (set! (-> profile rear-torque) 100.0)
+       (set! (-> profile pedal-response) 1)
+       (set! (-> profile abs-mode) 0)
+       (set! (-> profile handbrake-strength) 100.0)))
+    ((3)
+     (let ((profile *v-turtle-garage-tires-draft*))
+       (set! (-> profile front-psi) 32.0)
+       (set! (-> profile rear-psi) 32.0)
+       (set! (-> profile front-camber) 0.0)
+       (set! (-> profile rear-camber) 0.0)
+       (set! (-> profile front-toe) 0.0)
+       (set! (-> profile rear-toe) 0.0)))
+    ((4)
+     (let ((profile *v-turtle-garage-transmission-draft*))
+       (set! (-> profile final-drive) 9.0)
+       (set! (-> profile first) 3.375)
+       (set! (-> profile second) 2.25)
+       (set! (-> profile third) 1.5)
+       (set! (-> profile fourth) 1.0))
+     (set! (-> *v-turtle-garage-auto-shift-draft* upshift-rpm) 4500.0)
+     (set! (-> *v-turtle-garage-auto-shift-draft* downshift-rpm) 2500.0)
+     (set! (-> *v-turtle-garage-auto-shift-draft* response) 100.0))
+    ((5) (v-turtle-garage-preview-preset! -2)))
+  (v-turtle-garage-refresh-draft-preset!)
+  (none))
+
+(defun v-turtle-garage-finish! ()
+  (v-turtle-garage-copy-profile! *v-turtle-garage-draft-profile* *v-turtle-garage-applied-profile*)
+  (set! *v-turtle-garage-draft-preset* *v-turtle-garage-active-preset*)
+  (set! *v-turtle-garage-custom-confirm?* #f)
+  (set! *v-turtle-garage-info-open?* #f)
+  (set! *v-turtle-garage-open?* #f)
+  (set! *v-turtle-tuning-menu-open?* #f)
+  (none))
+
+(defun v-turtle-garage-adjust-suspension! ((direction int))
+  (let ((profile *v-turtle-garage-draft*)
+        (step (* 0.05 (the float direction))))
+    (case *v-turtle-garage-selection*
+      ((0) (set! (-> profile front-spring) (fmax 0.05 (fmin 2.0 (+ (-> profile front-spring) step)))))
+      ((1) (set! (-> profile rear-spring) (fmax 0.05 (fmin 2.0 (+ (-> profile rear-spring) step)))))
+      ((2) (set! (-> profile front-compression-damping) (fmax 0.0 (fmin 2.0 (+ (-> profile front-compression-damping) step)))))
+      ((3) (set! (-> profile rear-compression-damping) (fmax 0.0 (fmin 2.0 (+ (-> profile rear-compression-damping) step)))))
+      ((4) (set! (-> profile rebound-damping) (fmax 0.0 (fmin 2.0 (+ (-> profile rebound-damping) step)))))
+      ((5) (set! (-> profile ride-height) (fmax -0.10 (fmin 0.10 (+ (-> profile ride-height) (* 0.01 (the float direction)))))))))
+  (none))
+
+(defun v-turtle-garage-adjust-engine! ((direction int))
+  (let ((profile *v-turtle-garage-engine-draft*) (delta (the float direction)))
+    (case *v-turtle-garage-selection*
+      ((0) (set! (-> profile max-rpm) (fmax 4000.0 (fmin 9000.0 (+ (-> profile max-rpm) (* 100.0 delta))))))
+      ((1) (set! (-> profile idle-rpm) (fmax 700.0 (fmin 1800.0 (+ (-> profile idle-rpm) (* 50.0 delta))))))
+      ((2) (set! (-> profile peak-torque-rpm) (+ (-> profile peak-torque-rpm) (* 100.0 delta))))
+      ((3) (set! (-> profile powerband-width) (fmax 1000.0 (fmin 8000.0 (+ (-> profile powerband-width) (* 250.0 delta))))))
+      ((4) (set! (-> profile inertia) (fmax 2048.0 (fmin 24576.0 (+ (-> profile inertia) (* 512.0 delta))))))
+      ((5) (set! (-> profile drag) (fmax 0.02 (fmin 0.8 (+ (-> profile drag) (* 0.02 delta))))))
+      ((6) (set! (-> profile throttle-response) (fmax 0.5 (fmin 16.0 (+ (-> profile throttle-response) (* 0.5 delta)))))))
+    (set! (-> profile peak-torque-rpm)
+          (fmax (+ (-> profile idle-rpm) 200.0)
+                (fmin (- (-> profile max-rpm) 300.0) (-> profile peak-torque-rpm)))))
+  (none))
+
+(defun v-turtle-garage-adjust-brakes! ((direction int))
+  (let ((profile *v-turtle-garage-brakes-draft*)
+        (delta (the float direction)))
+    (case *v-turtle-garage-selection*
+      ((0)
+       (set! (-> profile front-bias)
+             (fmax 30.0 (fmin 80.0 (+ (-> profile front-bias) delta)))))
+      ((1)
+       (set! (-> profile front-torque)
+             (fmax 70.0 (fmin 130.0 (+ (-> profile front-torque) (* 5.0 delta))))))
+      ((2)
+       (set! (-> profile rear-torque)
+             (fmax 70.0 (fmin 130.0 (+ (-> profile rear-torque) (* 5.0 delta))))))
+      ((3)
+       (set! (-> profile pedal-response)
+             (max 0 (min 2 (+ (-> profile pedal-response) direction)))))
+      ((4)
+       (set! (-> profile abs-mode)
+             (max 0 (min 3 (+ (-> profile abs-mode) direction)))))
+      ((5)
+       (set! (-> profile handbrake-strength)
+             (fmax 50.0 (fmin 150.0 (+ (-> profile handbrake-strength) (* 5.0 delta))))))))
+  (none))
+
+(defun v-turtle-garage-adjust-tires! ((direction int))
+  (let ((profile *v-turtle-garage-tires-draft*) (delta (the float direction)))
+    (case *v-turtle-garage-selection*
+      ((0) (set! (-> profile front-psi) (fmax 20.0 (fmin 45.0 (+ (-> profile front-psi) delta)))))
+      ((1) (set! (-> profile rear-psi) (fmax 20.0 (fmin 45.0 (+ (-> profile rear-psi) delta)))))
+      ((2) (set! (-> profile front-camber) (fmax -3.0 (fmin 1.0 (+ (-> profile front-camber) (* 0.1 delta))))))
+      ((3) (set! (-> profile rear-camber) (fmax -3.0 (fmin 1.0 (+ (-> profile rear-camber) (* 0.1 delta))))))
+      ((4) (set! (-> profile front-toe) (fmax -0.30 (fmin 0.30 (+ (-> profile front-toe) (* 0.05 delta))))))
+      ((5) (set! (-> profile rear-toe) (fmax -0.30 (fmin 0.30 (+ (-> profile rear-toe) (* 0.05 delta))))))))
+  (none))
+
+(defun v-turtle-garage-adjust-transmission! ((direction int))
+  (let ((profile *v-turtle-garage-transmission-draft*)
+        (automatic *v-turtle-garage-auto-shift-draft*)
+        (step (* 0.025 (the float direction))))
+    ;; Change only the selected gear; preserve a 0.025 gap to its neighbors.
+    (case *v-turtle-garage-selection*
+      ((0) (set! (-> profile final-drive) (fmax 7.0 (fmin 11.0 (+ (-> profile final-drive) step)))))
+      ((1) (set! (-> profile first)
+             (fmax (fmax 2.75 (+ (-> profile second) 0.025))
+                   (fmin 4.0 (+ (-> profile first) step)))))
+      ((2) (set! (-> profile second)
+             (fmax (fmax 1.75 (+ (-> profile third) 0.025))
+                   (fmin (fmin 2.75 (- (-> profile first) 0.025)) (+ (-> profile second) step)))))
+      ((3) (set! (-> profile third)
+             (fmax (fmax 1.2 (+ (-> profile fourth) 0.025))
+                   (fmin (fmin 1.8 (- (-> profile second) 0.025)) (+ (-> profile third) step)))))
+      ((4) (set! (-> profile fourth)
+             (fmax 0.8 (fmin (fmin 1.2 (- (-> profile third) 0.025)) (+ (-> profile fourth) step)))))
+      ((5) (set! (-> automatic upshift-rpm)
+             (fmax (fmax 3500.0 (+ (-> automatic downshift-rpm) 500.0))
+                   (fmin 5800.0 (+ (-> automatic upshift-rpm) (* 100.0 (the float direction)))))))
+      ((6) (set! (-> automatic downshift-rpm)
+             (fmax 1750.0 (fmin (fmin 3250.0 (- (-> automatic upshift-rpm) 500.0))
+                               (+ (-> automatic downshift-rpm) (* 50.0 (the float direction)))))))
+      ((7) (set! (-> automatic response)
+             (fmax 50.0 (fmin 200.0 (+ (-> automatic response) (* 10.0 (the float direction)))))))))
+  (none))
+
+(defun v-turtle-garage-update! ()
+  (let ((parameters (v-turtle-garage-parameter-count)))
+    (cond
+      (*v-turtle-garage-custom-confirm?*
+       (cond ((cpad-pressed? 0 circle)
+              (set! *v-turtle-garage-custom-confirm?* #f)
+              (sound-play "menu-back"))
+             ((cpad-pressed? 0 x) (v-turtle-garage-save-custom!))))
+      (*v-turtle-garage-info-open?*
+       (when (cpad-pressed? 0 square circle)
+         (set! *v-turtle-garage-info-open?* #f)
+         (sound-play "menu-back")))
+      ((cpad-pressed? 0 circle)
+       (v-turtle-garage-finish!)
+       (sound-play "menu-back"))
+      ((cpad-pressed? 0 l1 r1)
+       (set! *v-turtle-garage-page*
+             (mod (+ *v-turtle-garage-page* (if (cpad-pressed? 0 l1) 5 1)) 6))
+       (set! *v-turtle-garage-selection* 0))
+      ((cpad-pressed? 0 up down)
+       (set! *v-turtle-garage-selection*
+             (mod (+ *v-turtle-garage-selection*
+                     (if (cpad-pressed? 0 up) (+ parameters 2) 1))
+                  (+ parameters 3))))
+      ((cpad-pressed? 0 left right)
+       (when (< *v-turtle-garage-selection* parameters)
+         (case *v-turtle-garage-page*
+           ((0) (v-turtle-garage-adjust-suspension! (if (cpad-pressed? 0 left) -1 1)))
+           ((1) (v-turtle-garage-adjust-engine! (if (cpad-pressed? 0 left) -1 1)))
+           ((2) (v-turtle-garage-adjust-brakes! (if (cpad-pressed? 0 left) -1 1)))
+           ((3) (v-turtle-garage-adjust-tires! (if (cpad-pressed? 0 left) -1 1)))
+           ((4) (v-turtle-garage-adjust-transmission! (if (cpad-pressed? 0 left) -1 1))))
+         (v-turtle-garage-refresh-draft-preset!)))
+      ((cpad-pressed? 0 square)
+       (when (and (= *v-turtle-garage-page* 0)
+                  (or (= *v-turtle-garage-selection* 0) (= *v-turtle-garage-selection* 1)
+                      (= *v-turtle-garage-selection* 2)))
+         (set! *v-turtle-garage-info-open?* #t)
+         (sound-play "menu-pick")))
+      ((cpad-pressed? 0 x)
+       (cond
+         ((and (= *v-turtle-garage-page* 5) (< *v-turtle-garage-selection* parameters))
+          (v-turtle-garage-preset-action!))
+         ((= *v-turtle-garage-selection* parameters)
+          (v-turtle-garage-copy-auto-shift! *v-turtle-garage-auto-shift-applied*
+                                           *v-turtle-garage-auto-shift-draft*)
+          (v-turtle-garage-copy-transmission! *v-turtle-garage-transmission-applied*
+                                             *v-turtle-garage-transmission-draft*)
+          (v-turtle-garage-copy-tires! *v-turtle-garage-tires-applied* *v-turtle-garage-tires-draft*)
+          (v-turtle-garage-copy! *v-turtle-garage-applied* *v-turtle-garage-draft*)
+          (v-turtle-garage-copy-engine! *v-turtle-garage-engine-applied* *v-turtle-garage-engine-draft*)
+          (v-turtle-garage-copy-brakes! *v-turtle-garage-brakes-applied* *v-turtle-garage-brakes-draft*)
+          (set! *v-turtle-garage-active-preset* *v-turtle-garage-draft-preset*)
+          (v-turtle-garage-finish!)
+          (sound-play "menu-pick"))
+         ((= *v-turtle-garage-selection* (+ parameters 1)) (v-turtle-garage-finish!))
+         ((= *v-turtle-garage-selection* (+ parameters 2)) (v-turtle-garage-defaults!))))))
+  (cpad-clear! 0 up down left right square x circle triangle l1 r1)
+  (none))
+
+;; All coordinates use the HUD's shared 512-wide safe area.
+(defun v-turtle-garage-label ((font font-context) (text string) (x int) (y int)
+                            (width int) (color font-color) (scale float) (center? symbol))
+  (set-origin! font x y)
+  (set-width! font width)
+  (set-height! font 24)
+  (set-scale! font scale)
+  (set-color! font color)
+  (set-flags! font (if center?
+                      (font-flags shadow kerning large middle)
+                      (font-flags shadow kerning large)))
+  ;; Encode raw labels once. Formatting them with ~A would insert printed-string quotes.
+  (pc-encode-utf8-string text *pc-encoded-temp-string*)
+  (print-game-text *pc-encoded-temp-string* font #f 44 (bucket-id hud-draw-hud-alpha))
+  (none))
+
+(defun v-turtle-garage-value ((row int) (draft? symbol))
+  (case *v-turtle-garage-page*
+    ((0)
+     (let ((profile (if draft? *v-turtle-garage-draft* *v-turtle-garage-applied*)))
+       (case row
+         ((0) (-> profile front-spring)) ((1) (-> profile rear-spring))
+         ((2) (-> profile front-compression-damping))
+         ((3) (-> profile rear-compression-damping)) ((4) (-> profile rebound-damping))
+         (else (-> profile ride-height)))))
+    ((1)
+     (let ((profile (if draft? *v-turtle-garage-engine-draft* *v-turtle-garage-engine-applied*)))
+       (case row
+         ((0) (-> profile max-rpm)) ((1) (-> profile idle-rpm))
+         ((2) (-> profile peak-torque-rpm)) ((3) (-> profile powerband-width))
+         ((4) (-> profile inertia)) ((5) (-> profile drag))
+         (else (-> profile throttle-response)))))
+    ((2)
+     (let ((profile (if draft? *v-turtle-garage-brakes-draft* *v-turtle-garage-brakes-applied*)))
+       (case row
+         ((0) (-> profile front-bias)) ((1) (-> profile front-torque))
+         ((2) (-> profile rear-torque)) ((3) (the float (-> profile pedal-response)))
+         ((4) (the float (-> profile abs-mode))) (else (-> profile handbrake-strength)))))
+    ((3)
+     (let ((profile (if draft? *v-turtle-garage-tires-draft* *v-turtle-garage-tires-applied*)))
+       (case row ((0) (-> profile front-psi)) ((1) (-> profile rear-psi))
+         ((2) (-> profile front-camber)) ((3) (-> profile rear-camber))
+         ((4) (-> profile front-toe)) (else (-> profile rear-toe)))))
+    (else
+     (let ((profile (if draft? *v-turtle-garage-transmission-draft*
+                                *v-turtle-garage-transmission-applied*)))
+       (case row ((0) (-> profile final-drive)) ((1) (-> profile first))
+         ((2) (-> profile second)) ((3) (-> profile third)) ((4) (-> profile fourth))
+         ((5) (if draft? (-> *v-turtle-garage-auto-shift-draft* upshift-rpm)
+                        (-> *v-turtle-garage-auto-shift-applied* upshift-rpm)))
+         ((6) (if draft? (-> *v-turtle-garage-auto-shift-draft* downshift-rpm)
+                        (-> *v-turtle-garage-auto-shift-applied* downshift-rpm)))
+         (else (if draft? (-> *v-turtle-garage-auto-shift-draft* response)
+                         (-> *v-turtle-garage-auto-shift-applied* response))))))))
+
+(defun v-turtle-garage-format-value ((row int) (draft? symbol))
+  ;; Lowercase f supports explicit precision; uppercase F always pads to four decimals.
+  ;; Only the displayed string is rounded, never the applied or draft profile.
+  (format (clear *temp-string*)
+    (case *v-turtle-garage-page*
+      ((0) (if (= row 5) "~0,,3f m" "~0,,3f"))
+      ((1) (cond ((< row 5) "~0,,0f") ((= row 5) "~0,,3f") (else "~0,,2f")))
+      ((3) (cond ((< row 2) "~0,,0f PSI") ((< row 4) "~0,,1f deg") (else "~0,,2f deg")))
+      ((4) (cond ((< row 5) "~0,,3f") ((< row 7) "~0,,0f RPM") (else "~0,,0f%")))
+      (else (case row ((0) "~0,,1f%") ((3 4) "~0,,0f") (else "~0,,0f%"))))
+    (v-turtle-garage-value row draft?))
+  *temp-string*)
+
+(defun v-turtle-garage-info-paragraph ((font font-context) (text string) (y int))
+  ;; Wrap a mutable copy, preserving the source wording and literal strings.
+  (format (clear *temp-string*) "~S" text)
+  (string-word-wrap *temp-string* 52)
+  (set-origin! font 58 y)
+  (set-width! font 396)
+  (set-height! font 104)
+  (set-scale! font 0.28)
+  (set-color! font (font-color white))
+  (set-flags! font (font-flags shadow kerning large))
+  (pc-encode-utf8-string *temp-string* *pc-encoded-temp-string*)
+  (print-game-text *pc-encoded-temp-string* font #f 44 (bucket-id hud-draw-hud-alpha))
+  (none))
+
+(defun v-turtle-garage-draw-info! ()
+  (let ((font (new 'stack 'font-context *font-default-matrix* 0 0 0.0
+                 (font-color default) (font-flags shadow kerning)))
+        (rear? (= *v-turtle-garage-selection* 1))
+        (compression? (= *v-turtle-garage-selection* 2)))
+    (with-dma-buffer-add-bucket ((buf (-> *display* frames (-> *display* on-screen) global-buf))
+                               (bucket-id hud-draw-hud-alpha))
+      (draw-sprite2d-xy buf 40 32 432 366
+        (new 'static 'rgba :r 12 :g 20 :b 24 :a 120) #x3fffff))
+    (v-turtle-garage-label font (cond (compression? "FRONT COMPRESSION DAMPING")
+            (rear? "REAR SPRING") (else "FRONT SPRING"))
+      58 48 396 (font-color cyan) 0.32 #f)
+    (v-turtle-garage-info-paragraph font
+      (if compression?
+          "Controls how quickly the front suspension compresses when hitting bumps, braking, or shifting weight forward. It affects compression speed, not spring stiffness or available suspension travel."
+      (if rear?
+          "Adjusts how the back of a car supports weight, handles body roll, and maintains tire grip during acceleration, braking, and cornering."
+          "Adjusts how your car supports weight, manages body motion, and balances grip between the front and rear axles.") )
+      86)
+    ;; Allocate extra vertical space for the longer rear and compression explanations.
+    (v-turtle-garage-label font (if compression? "HIGH COMPRESSION DAMPING:"
+          (if rear? "STIFFER REAR SPRINGS:" "STIFFER FRONT SPRINGS:"))
+      58 (if compression? 166 (if rear? 142 158)) 396 (font-color cyan) 0.28 #f)
+    (v-turtle-garage-info-paragraph font
+      (if compression?
+          "Restricts how quickly the front suspension compresses. Excessive damping transfers bumps and impacts into the chassis, making the ride harsh and potentially reducing front tire grip on uneven terrain."
+      (if rear?
+          "Reduces rear body roll and keeps the back of the car from sitting down under acceleration. They can make the rear tires lose grip more easily, particularly over bumps or when the rear springs are much stiffer relative to the front."
+          "Reduce body roll and dive under braking.") )
+      (if compression? 190 (if rear? 166 184)))
+    (v-turtle-garage-label font (if compression? "LOW COMPRESSION DAMPING:"
+          (if rear? "SOFTER REAR SPRINGS:" "SOFTER FRONT SPRINGS:"))
+      58 (if compression? 278 (if rear? 268 224)) 396 (font-color cyan) 0.28 #f)
+    (v-turtle-garage-info-paragraph font
+      (if compression?
+          "Allows the front suspension to compress more quickly. Too little damping can cause excessive nose dive under braking and make the vehicle feel difficult to control."
+      (if rear?
+          "Helps the rear tires stay planted over bumps for better traction. However, when paired with much stiffer front springs, the front tires may lose grip first during cornering."
+          "Allow more travel and stored energy, keeping front tires planted over bumps and speeding up rearward weight transfer on acceleration.") )
+      (if compression? 302 (if rear? 294 250)))
+    (v-turtle-garage-label font "<PAD_SQUARE> Close Info     <PAD_CIRCLE> Back"
+      58 376 396 (font-color white) 0.26 #f))
+  (none))
+
+(defun v-turtle-garage-preset-description ((selection int))
+  (case selection
+    ((0) "Desert & Rough Terrain") ((1) "Balanced Performance")
+    ((2) "Technical Cornering") ((3) "High-Speed Stability")
+    ((4) "Saved Player Configuration")
+    ((5) "Save APPLIED values. Draft previews are not saved.")
+    ((6) "Edit Draft; Apply, then Save Custom to retain edits.")
+    ((7) "Reload the last saved Custom into Draft.")
+    ((8) "Apply Draft to the player V-Turtle.")
+    ((9) "Discard Draft and return to driving.")
+    (else "Load stock defaults into Draft; Custom is preserved.")))
+
+(defun v-turtle-garage-draw-presets! ()
+  (let ((font (new 'stack 'font-context *font-default-matrix* 0 0 0.0
+                 (font-color default) (font-flags shadow kerning)))
+        (selection *v-turtle-garage-selection*))
+    (with-dma-buffer-add-bucket ((buf (-> *display* frames (-> *display* on-screen) global-buf))
+                               (bucket-id hud-draw-hud-alpha))
+      (draw-sprite2d-xy buf 40 32 432 366
+        (new 'static 'rgba :r 12 :g 20 :b 24 :a 120) #x3fffff)
+      (cond
+        ((< selection 5)
+         (draw-sprite2d-xy buf 48 (+ 114 (* selection 23)) 416 23
+           (new 'static 'rgba :r 8 :g 58 :b 68 :a 88) #x3fffff))
+        ((< selection 8)
+         (draw-sprite2d-xy buf (+ 52 (* (- selection 5) 138)) 239 132 24
+           (new 'static 'rgba :r 8 :g 58 :b 68 :a 88) #x3fffff))
+        (else
+         (draw-sprite2d-xy buf (+ 52 (* (- selection 8) 138)) 282 132 24
+           (new 'static 'rgba :r 8 :g 58 :b 68 :a 88) #x3fffff)))
+      (draw-sprite2d-xy buf 52 232 408 1
+        (new 'static 'rgba :r 48 :g 90 :b 96 :a 100) #x3fffff))
+    (v-turtle-garage-label font "V-TURTLE GARAGE V2 - PRESETS" 54 45 404 (font-color cyan) 0.30 #f)
+    (format (clear *temp-string*) "Active: ~S" (v-turtle-garage-preset-name *v-turtle-garage-active-preset*))
+    (v-turtle-garage-label font *temp-string* 54 75 200 (font-color white) 0.25 #f)
+    (format (clear *temp-string*) "Draft: ~S" (v-turtle-garage-preset-name *v-turtle-garage-draft-preset*))
+    (v-turtle-garage-label font *temp-string* 270 75 188 (font-color yellow) 0.25 #f)
+    (v-turtle-garage-label font
+      (if (v-turtle-garage-profile-equal? *v-turtle-garage-draft-profile* *v-turtle-garage-applied-profile*)
+          "Draft matches applied" "Unapplied changes - select Apply to activate")
+      54 96 404 (font-color yellow) 0.22 #f)
+    (dotimes (row 5)
+      (v-turtle-garage-label font (v-turtle-garage-preset-name row)
+        54 (+ 116 (* row 23)) 125
+        (if (= selection row) (font-color cyan) (font-color white)) 0.28 #f)
+      (v-turtle-garage-label font
+        (if (and (= row 4) (not *v-turtle-garage-custom-saved?*))
+            "Not saved yet" (v-turtle-garage-preset-description row))
+        190 (+ 116 (* row 23)) 268 (font-color white) 0.24 #f))
+    (dotimes (action 3)
+      (v-turtle-garage-label font
+        (case action ((0) "Save Custom") ((1) "Edit Custom") (else "Reload Custom"))
+        (+ 52 (* action 138)) 241 132
+        (if (= selection (+ 5 action)) (font-color cyan) (font-color white)) 0.25 #t)
+      (v-turtle-garage-label font
+        (case action ((0) "Apply") ((1) "Cancel") (else "Restore Defaults"))
+        (+ 52 (* action 138)) 284 132
+        (if (= selection (+ 8 action)) (font-color cyan) (font-color white)) 0.26 #t))
+    (v-turtle-garage-label font
+      (cond
+        ((not *v-turtle-garage-custom-saved?*) "Custom empty - session storage only")
+        ((v-turtle-garage-profile-equal? *v-turtle-garage-draft-profile* *v-turtle-garage-custom-profile*)
+         "Custom saved - Draft matches saved slot (session only)")
+        (else "Draft differs from saved Custom (session only)"))
+      54 265 404 (font-color yellow) 0.21 #f)
+    (v-turtle-garage-label font (v-turtle-garage-preset-description selection)
+      54 317 404 (font-color cyan) 0.22 #f)
+    (v-turtle-garage-label font "<PAD_L1><PAD_R1> Category" 54 350 146 (font-color white) 0.23 #f)
+    (v-turtle-garage-label font "<PAD_DPAD_UP_DOWN> Navigate" 208 350 250 (font-color white) 0.23 #f)
+    (v-turtle-garage-label font "<PAD_X> Select / Apply" 54 376 146 (font-color white) 0.23 #f)
+    (v-turtle-garage-label font "<PAD_CIRCLE> Cancel / Back" 208 376 136 (font-color white) 0.23 #f)
+    (v-turtle-garage-label font "<PAD_SQUARE> Info" 346 376 112 (font-color white) 0.23 #f))
+  (none))
+
+(defun v-turtle-garage-draw-custom-confirm! ()
+  (let ((font (new 'stack 'font-context *font-default-matrix* 0 0 0.0
+                 (font-color default) (font-flags shadow kerning))))
+    (with-dma-buffer-add-bucket ((buf (-> *display* frames (-> *display* on-screen) global-buf))
+                               (bucket-id hud-draw-hud-alpha))
+      (draw-sprite2d-xy buf 40 32 432 366
+        (new 'static 'rgba :r 12 :g 20 :b 24 :a 120) #x3fffff))
+    (v-turtle-garage-label font "OVERWRITE SAVED CUSTOM?" 58 105 396 (font-color cyan) 0.30 #f)
+    (v-turtle-garage-info-paragraph font
+      "Replace the saved Custom with the currently APPLIED tuning. Uncommitted Draft changes are excluded. Custom storage lasts for this game session."
+      156)
+    (v-turtle-garage-label font "<PAD_X> Confirm     <PAD_CIRCLE> Keep Custom"
+      58 284 396 (font-color white) 0.26 #f))
+  (none))
+
+(defun v-turtle-garage-draw! ()
+  (when *v-turtle-garage-open?*
+    (if *v-turtle-garage-custom-confirm?*
+        (v-turtle-garage-draw-custom-confirm!)
+    (if *v-turtle-garage-info-open?*
+        (v-turtle-garage-draw-info!)
+    (if (= *v-turtle-garage-page* 5)
+        (v-turtle-garage-draw-presets!)
+    (let ((font (new 'stack 'font-context *font-default-matrix* 0 0 0.0
+                   (font-color default) (font-flags shadow kerning)))
+          (parameters (v-turtle-garage-parameter-count))
+          (label-x 54) (label-width 226)
+          (applied-x 284) (draft-x 380) (value-width 78)
+          (table-y 102) (row-height (if (= *v-turtle-garage-page* 4) 20 23)) (actions-y 284))
+      (with-dma-buffer-add-bucket ((buf (-> *display* frames (-> *display* on-screen) global-buf))
+                                 (bucket-id hud-draw-hud-alpha))
+        (draw-sprite2d-xy buf 40 32 432 366
+          (new 'static 'rgba :r 12 :g 20 :b 24 :a 120) #x3fffff)
+        (when (< *v-turtle-garage-selection* parameters)
+          (draw-sprite2d-xy buf 48 (+ table-y (* *v-turtle-garage-selection* row-height) -2)
+            416 row-height (new 'static 'rgba :r 8 :g 58 :b 68 :a 88) #x3fffff))
+        (draw-sprite2d-xy buf 52 274 408 1
+          (new 'static 'rgba :r 48 :g 90 :b 96 :a 100) #x3fffff)
+        (when (>= *v-turtle-garage-selection* parameters)
+          (draw-sprite2d-xy buf (+ 52 (* (- *v-turtle-garage-selection* parameters) 138))
+            (- actions-y 2) 132 24
+            (new 'static 'rgba :r 8 :g 58 :b 68 :a 88) #x3fffff)))
+      (v-turtle-garage-label font
+        (case *v-turtle-garage-page*
+          ((0) "V-TURTLE GARAGE V2 - SUSPENSION")
+          ((1) "V-TURTLE GARAGE V2 - ENGINE")
+          ((2) "V-TURTLE GARAGE V2 - BRAKES")
+          ((3) "V-TURTLE GARAGE V2 - TIRES")
+          (else "V-TURTLE GARAGE V2 - TRANSMISSION"))
+        label-x 45 404 (font-color cyan) 0.30 #f)
+      (v-turtle-garage-label font "Parameter" label-x 77 label-width (font-color white) 0.28 #f)
+      (v-turtle-garage-label font "Applied" applied-x 77 value-width (font-color white) 0.28 #t)
+      (v-turtle-garage-label font "Draft" draft-x 77 value-width (font-color yellow) 0.28 #t)
+      (dotimes (row parameters)
+        (let ((y (+ table-y (* row row-height)))
+              (name
+                (case *v-turtle-garage-page*
+                  ((0) (case row ((0) "Front Spring") ((1) "Rear Spring")
+                         ((2) "Front Compression Damping") ((3) "Rear Compression Damping")
+                         ((4) "Rebound Damping") (else "Ride Preload")))
+                  ((1) (case row ((0) "Rev Limiter (RPM)") ((1) "Idle (RPM)")
+                         ((2) "Peak Torque (RPM)") ((3) "Powerband (RPM)")
+                         ((4) "Engine Inertia") ((5) "Engine Drag") (else "Throttle Rate (/s)")))
+                  ((3) (case row ((0) "Front Tire Pressure") ((1) "Rear Tire Pressure")
+                         ((2) "Front Camber Offset") ((3) "Rear Camber Offset")
+                         ((4) "Front Toe") (else "Rear Toe")))
+                  ((4) (case row ((0) "Final Drive") ((1) "1st Gear") ((2) "2nd Gear")
+                         ((3) "3rd Gear") ((4) "4th Gear") ((5) "Upshift RPM")
+                         ((6) "Downshift RPM") (else "Shift Response")))
+                  (else (case row ((0) "Front Bias") ((1) "Front Torque")
+                          ((2) "Rear Torque") ((3) "Pedal Curve")
+                          ((4) "ABS Level") (else "Handbrake"))))))
+          (v-turtle-garage-label font name label-x y label-width
+            (if (= row *v-turtle-garage-selection*) (font-color cyan) (font-color white)) 0.28 #f)
+          (v-turtle-garage-label font (v-turtle-garage-format-value row #f)
+            applied-x y value-width (font-color white) 0.28 #t)
+          (v-turtle-garage-label font (v-turtle-garage-format-value row #t)
+            draft-x y value-width (font-color yellow) 0.28 #t)))
+      (dotimes (action 3)
+        (v-turtle-garage-label font
+          (case action ((0) "Apply") ((1) "Cancel") (else "Restore Defaults"))
+          (+ 52 (* action 138)) actions-y 132
+          (if (= *v-turtle-garage-selection* (+ parameters action))
+              (font-color cyan) (font-color white)) 0.26 #t))
+      (when (= *v-turtle-garage-page* 2)
+        (v-turtle-garage-label font
+          (case *v-turtle-garage-selection*
+            ((3) "0 Progressive   1 Linear   2 Aggressive")
+            ((4) "0 Off   1 Low   2 Medium   3 High")
+            (else "Torque and handbrake: percent of stock."))
+          label-x 317 404 (font-color cyan) 0.24 #f))
+      (when (= *v-turtle-garage-page* 3)
+        (v-turtle-garage-label font "Camber: offset from stock. Positive toe: toe-in."
+          label-x 317 404 (font-color cyan) 0.24 #f))
+      (when (= *v-turtle-garage-page* 4)
+        (v-turtle-garage-label font "Shift settings: automatic only. Response changes dwell."
+          label-x 317 404 (font-color cyan) 0.23 #f))
+      ;; The font bank supports a vertical D-pad alias, but no left/right aliases.
+      ;; Compose the horizontal glyph from the same native D-pad parts and offsets.
+      (v-turtle-garage-label font "<PAD_L1><PAD_R1> Category"
+        54 350 146 (font-color white) 0.23 #f)
+      (v-turtle-garage-label font "<PAD_DPAD_UP_DOWN> Navigate"
+        208 350 126 (font-color white) 0.23 #f)
+      (v-turtle-garage-label font
+        "~Y~3L<PAD_PART_DPAD_L>~Z~22L~+17H~-13V<PAD_PART_DPAD_U>~Z~22L~+17H~+14V<PAD_PART_DPAD_D>~Z~3L~+32H<PAD_PART_DPAD_R>~Z~+56H Adjust"
+        346 350 112 (font-color white) 0.23 #f)
+      (v-turtle-garage-label font "<PAD_X> Select / Apply"
+        54 376 146 (font-color white) 0.23 #f)
+      (v-turtle-garage-label font "<PAD_CIRCLE> Cancel / Back"
+        208 376 136 (font-color white) 0.23 #f)
+      (v-turtle-garage-label font "<PAD_SQUARE> Info"
+        346 376 112 (font-color white) 0.23 #f))))))
+  (none))
+
+(defun turtle-tuning-update! ()
+  (if *v-turtle-garage-open?*
+      (begin
+        (v-turtle-garage-update!)
+        (when (not *v-turtle-garage-open?*) (hide-progress-screen)))
+      (legacy-turtle-tuning-update!))
+  (none))
+
+(defun turtle-tuning-draw! ()
+  (if *v-turtle-garage-open?*
+      (v-turtle-garage-draw!)
+      (legacy-turtle-tuning-draw!))
+  (none))
+
+;; Independent Mirage copy of the working V2 mechanical menu and Custom slot.
+;; Garage V2 owns named suspension and engine values. Draft edits never reach physics
+;; until Apply copies them into the session profile in GAME.
+(define *v-mirage-garage-selection* 0)
+(define *v-mirage-garage-page* 0)
+(define *v-mirage-garage-info-open?* #f)
+(define *v-mirage-garage-custom-confirm?* #f)
+
+(defun v-mirage-garage-parameter-count ()
+  (case *v-mirage-garage-page* ((0) 6) ((1) 7) ((4) 8) ((5) 8) (else 6)))
+
+(defun v-mirage-garage-copy-auto-shift! ((destination v-turtle-garage-auto-shift)
+                                       (source v-turtle-garage-auto-shift))
+  (set! (-> destination upshift-rpm) (-> source upshift-rpm))
+  (set! (-> destination downshift-rpm) (-> source downshift-rpm))
+  (set! (-> destination response) (-> source response))
+  (none))
+
+(defun v-mirage-garage-copy-transmission! ((destination v-turtle-garage-transmission)
+                                         (source v-turtle-garage-transmission))
+  (set! (-> destination final-drive) (-> source final-drive))
+  (set! (-> destination first) (-> source first))
+  (set! (-> destination second) (-> source second))
+  (set! (-> destination third) (-> source third))
+  (set! (-> destination fourth) (-> source fourth))
+  (none))
+
+(defun v-mirage-garage-copy-tires! ((destination v-turtle-garage-tires) (source v-turtle-garage-tires))
+  (set! (-> destination front-psi) (-> source front-psi))
+  (set! (-> destination rear-psi) (-> source rear-psi))
+  (set! (-> destination front-camber) (-> source front-camber))
+  (set! (-> destination rear-camber) (-> source rear-camber))
+  (set! (-> destination front-toe) (-> source front-toe))
+  (set! (-> destination rear-toe) (-> source rear-toe))
+  (none))
+
+(defun v-mirage-garage-copy-brakes! ((destination v-turtle-garage-brakes) (source v-turtle-garage-brakes))
+  (set! (-> destination front-bias) (-> source front-bias))
+  (set! (-> destination front-torque) (-> source front-torque))
+  (set! (-> destination rear-torque) (-> source rear-torque))
+  (set! (-> destination pedal-response) (-> source pedal-response))
+  (set! (-> destination abs-mode) (-> source abs-mode))
+  (set! (-> destination handbrake-strength) (-> source handbrake-strength))
+  (none))
+
+(defun v-mirage-garage-copy-engine! ((destination v-turtle-garage-engine) (source v-turtle-garage-engine))
+  (set! (-> destination max-rpm) (-> source max-rpm))
+  (set! (-> destination idle-rpm) (-> source idle-rpm))
+  (set! (-> destination peak-torque-rpm) (-> source peak-torque-rpm))
+  (set! (-> destination powerband-width) (-> source powerband-width))
+  (set! (-> destination inertia) (-> source inertia))
+  (set! (-> destination drag) (-> source drag))
+  (set! (-> destination throttle-response) (-> source throttle-response))
+  (none))
+
+(defun v-mirage-garage-copy! ((destination v-turtle-garage-suspension) (source v-turtle-garage-suspension))
+  (set! (-> destination front-spring) (-> source front-spring))
+  (set! (-> destination rear-spring) (-> source rear-spring))
+  (set! (-> destination front-compression-damping) (-> source front-compression-damping))
+  (set! (-> destination rear-compression-damping) (-> source rear-compression-damping))
+  (set! (-> destination rebound-damping) (-> source rebound-damping))
+  (set! (-> destination ride-height) (-> source ride-height))
+  (none))
+
+(defun v-mirage-garage-copy-profile! ((destination v-turtle-garage-profile) (source v-turtle-garage-profile))
+  (v-mirage-garage-copy! (-> destination suspension) (-> source suspension))
+  (v-mirage-garage-copy-engine! (-> destination engine) (-> source engine))
+  (v-mirage-garage-copy-brakes! (-> destination brakes) (-> source brakes))
+  (v-mirage-garage-copy-tires! (-> destination tires) (-> source tires))
+  (v-mirage-garage-copy-transmission! (-> destination transmission) (-> source transmission))
+  (v-mirage-garage-copy-auto-shift! (-> destination automatic) (-> source automatic))
+  (none))
+
+(defun v-mirage-garage-profile-equal? ((a v-turtle-garage-profile) (b v-turtle-garage-profile))
+  (and
+    (= (-> a suspension front-spring) (-> b suspension front-spring))
+    (= (-> a suspension rear-spring) (-> b suspension rear-spring))
+    (= (-> a suspension front-compression-damping) (-> b suspension front-compression-damping))
+    (= (-> a suspension rear-compression-damping) (-> b suspension rear-compression-damping))
+    (= (-> a suspension rebound-damping) (-> b suspension rebound-damping))
+    (= (-> a suspension ride-height) (-> b suspension ride-height))
+    (= (-> a engine max-rpm) (-> b engine max-rpm))
+    (= (-> a engine idle-rpm) (-> b engine idle-rpm))
+    (= (-> a engine peak-torque-rpm) (-> b engine peak-torque-rpm))
+    (= (-> a engine powerband-width) (-> b engine powerband-width))
+    (= (-> a engine inertia) (-> b engine inertia))
+    (= (-> a engine drag) (-> b engine drag))
+    (= (-> a engine throttle-response) (-> b engine throttle-response))
+    (= (-> a brakes front-bias) (-> b brakes front-bias))
+    (= (-> a brakes front-torque) (-> b brakes front-torque))
+    (= (-> a brakes rear-torque) (-> b brakes rear-torque))
+    (= (-> a brakes pedal-response) (-> b brakes pedal-response))
+    (= (-> a brakes abs-mode) (-> b brakes abs-mode))
+    (= (-> a brakes handbrake-strength) (-> b brakes handbrake-strength))
+    (= (-> a tires front-psi) (-> b tires front-psi))
+    (= (-> a tires rear-psi) (-> b tires rear-psi))
+    (= (-> a tires front-camber) (-> b tires front-camber))
+    (= (-> a tires rear-camber) (-> b tires rear-camber))
+    (= (-> a tires front-toe) (-> b tires front-toe))
+    (= (-> a tires rear-toe) (-> b tires rear-toe))
+    (= (-> a transmission final-drive) (-> b transmission final-drive))
+    (= (-> a transmission first) (-> b transmission first))
+    (= (-> a transmission second) (-> b transmission second))
+    (= (-> a transmission third) (-> b transmission third))
+    (= (-> a transmission fourth) (-> b transmission fourth))
+    (= (-> a automatic upshift-rpm) (-> b automatic upshift-rpm))
+    (= (-> a automatic downshift-rpm) (-> b automatic downshift-rpm))
+    (= (-> a automatic response) (-> b automatic response))))
+
+(defun v-mirage-garage-preset-name ((id int))
+  (case id ((-2) "STOCK") ((-1) "MODIFIED") ((5) "RALLY") ((6) "ASSISTED DRIVING") ((7) "STABILITY") ((8) "PLAYFUL") (else "CUSTOM")))
+
+(defun v-mirage-garage-preset-source ((id int))
+  (case id ((-2) *v-mirage-garage-stock-profile*)
+    ((5 6 7 8) (-> *v-mirage-garage-presets* data (- id 5)))
+    (else *v-mirage-garage-custom-profile*)))
+
+(defun v-mirage-garage-refresh-draft-preset! ()
+  (when (and (!= *v-mirage-garage-draft-preset* -1)
+             (not (v-mirage-garage-profile-equal? *v-mirage-garage-draft-profile*
+                    (v-mirage-garage-preset-source *v-mirage-garage-draft-preset*))))
+    (set! *v-mirage-garage-draft-preset* -1))
+  (none))
+
+(defun v-mirage-garage-preview-preset! ((id int))
+  (when (or (!= id 4) *v-mirage-garage-custom-saved?*)
+    (v-mirage-garage-copy-profile! *v-mirage-garage-draft-profile* (v-mirage-garage-preset-source id))
+    (set! *v-mirage-garage-draft-preset* id)
+    (sound-play "menu-pick"))
+  (none))
+
+(defun v-mirage-garage-save-custom! ()
+  ;; Explicitly save APPLIED data, never a pending preview or draft edit.
+  (v-mirage-garage-copy-profile! *v-mirage-garage-custom-profile* *v-mirage-garage-applied-profile*)
+  (set! *v-mirage-garage-custom-saved?* #t)
+  (set! *v-mirage-garage-custom-confirm?* #f)
+  ;; Replacing the slot must not mislabel a different pending Custom preview.
+  (v-mirage-garage-refresh-draft-preset!)
+  (sound-play "menu-pick")
+  (none))
+
+(defun v-mirage-garage-preset-action! ()
+  (case *v-mirage-garage-selection*
+    ((0 3) (v-mirage-garage-preview-preset! 4))
+    ((1) (if *v-mirage-garage-custom-saved?*
+             (set! *v-mirage-garage-custom-confirm?* #t)
+             (v-mirage-garage-save-custom!)))
+    ((2)
+     (if *v-mirage-garage-custom-saved?*
+         (v-mirage-garage-preview-preset! 4)
+         (begin
+           (v-mirage-garage-copy-profile! *v-mirage-garage-draft-profile* *v-mirage-garage-applied-profile*)
+           (set! *v-mirage-garage-draft-preset* -1)))
+     (set! *v-mirage-garage-page* 0)
+     (set! *v-mirage-garage-selection* 0))
+    ((4) (v-mirage-garage-preview-preset! 5))
+    ((5) (v-mirage-garage-preview-preset! 6))
+    ((6) (v-mirage-garage-preview-preset! 7))
+    ((7) (v-mirage-garage-preview-preset! 8)))
+  (none))
+
+(defun v-mirage-garage-open! ()
+  (set! *v-mirage-garage-custom-confirm?* #f)
+  (when (and (!= *v-mirage-garage-active-preset* -1)
+             (not (v-mirage-garage-profile-equal? *v-mirage-garage-applied-profile*
+                    (v-mirage-garage-preset-source *v-mirage-garage-active-preset*))))
+    (set! *v-mirage-garage-active-preset* -1))
+  (set! *v-mirage-garage-draft-preset* *v-mirage-garage-active-preset*)
+  (v-mirage-garage-copy-auto-shift! *v-mirage-garage-auto-shift-draft*
+                                   *v-mirage-garage-auto-shift-applied*)
+  (v-mirage-garage-copy-transmission! *v-mirage-garage-transmission-draft*
+                                     *v-mirage-garage-transmission-applied*)
+  (v-mirage-garage-copy-tires! *v-mirage-garage-tires-draft* *v-mirage-garage-tires-applied*)
+  (set! *v-mirage-garage-info-open?* #f)
+  (v-mirage-garage-copy-brakes! *v-mirage-garage-brakes-draft* *v-mirage-garage-brakes-applied*)
+  (v-mirage-garage-copy-engine! *v-mirage-garage-engine-draft* *v-mirage-garage-engine-applied*)
+  (set! *v-mirage-garage-page* 0)
+  (v-mirage-garage-copy! *v-mirage-garage-draft* *v-mirage-garage-applied*)
+  (set! *v-mirage-garage-selection* 0)
+  (set! *v-mirage-garage-open?* #t)
+  (set! *v-mirage-tuning-menu-open?* #t)
+  (none))
+
+(defun v-mirage-garage-suspension-defaults! ()
+  (set! (-> *v-mirage-garage-draft* front-spring) 0.6)
+  (set! (-> *v-mirage-garage-draft* rear-spring) 0.5)
+  (set! (-> *v-mirage-garage-draft* front-compression-damping) 0.3)
+  (set! (-> *v-mirage-garage-draft* rear-compression-damping) 0.3)
+  (set! (-> *v-mirage-garage-draft* rebound-damping) 0.0)
+  (set! (-> *v-mirage-garage-draft* ride-height) 0.0)
+  (none))
+
+(defun v-mirage-garage-defaults! ()
+  (case *v-mirage-garage-page*
+    ((0) (v-mirage-garage-suspension-defaults!))
+    ((1)
+     (let ((profile *v-mirage-garage-engine-draft*))
+       (set! (-> profile max-rpm) 7500.0)
+       (set! (-> profile idle-rpm) 900.0)
+       (set! (-> profile peak-torque-rpm) 3800.0)
+       (set! (-> profile powerband-width) 4100.0)
+       (set! (-> profile inertia) 16384.0)
+       (set! (-> profile drag) 0.2)
+       (set! (-> profile throttle-response) 8.0)))
+    ((2)
+     (let ((profile *v-mirage-garage-brakes-draft*))
+       (set! (-> profile front-bias) 57.692307)
+       (set! (-> profile front-torque) 100.0)
+       (set! (-> profile rear-torque) 100.0)
+       (set! (-> profile pedal-response) 1)
+       (set! (-> profile abs-mode) 0)
+       (set! (-> profile handbrake-strength) 100.0)))
+    ((3)
+     (let ((profile *v-mirage-garage-tires-draft*))
+       (set! (-> profile front-psi) 32.0)
+       (set! (-> profile rear-psi) 32.0)
+       (set! (-> profile front-camber) 0.0)
+       (set! (-> profile rear-camber) 0.0)
+       (set! (-> profile front-toe) 0.0)
+       (set! (-> profile rear-toe) 0.0)))
+    ((4)
+     (let ((profile *v-mirage-garage-transmission-draft*))
+       (set! (-> profile final-drive) 12.5)
+       (set! (-> profile first) 3.375)
+       (set! (-> profile second) 2.25)
+       (set! (-> profile third) 1.5)
+       (set! (-> profile fourth) 1.0))
+     (set! (-> *v-mirage-garage-auto-shift-draft* upshift-rpm) 5500.0)
+     (set! (-> *v-mirage-garage-auto-shift-draft* downshift-rpm) 3200.0)
+     (set! (-> *v-mirage-garage-auto-shift-draft* response) 100.0))
+    ((5) (v-mirage-garage-preview-preset! -2)))
+  (v-mirage-garage-refresh-draft-preset!)
+  (none))
+
+(defun v-mirage-garage-finish! ()
+  (v-mirage-garage-copy-profile! *v-mirage-garage-draft-profile* *v-mirage-garage-applied-profile*)
+  (set! *v-mirage-garage-draft-preset* *v-mirage-garage-active-preset*)
+  (set! *v-mirage-garage-custom-confirm?* #f)
+  (set! *v-mirage-garage-info-open?* #f)
+  (set! *v-mirage-garage-open?* #f)
+  (set! *v-mirage-tuning-menu-open?* #f)
+  (none))
+
+(defun v-mirage-garage-adjust-suspension! ((direction int))
+  (let ((profile *v-mirage-garage-draft*)
+        (step (* 0.05 (the float direction))))
+    (case *v-mirage-garage-selection*
+      ((0) (set! (-> profile front-spring) (fmax 0.05 (fmin 2.0 (+ (-> profile front-spring) step)))))
+      ((1) (set! (-> profile rear-spring) (fmax 0.05 (fmin 2.0 (+ (-> profile rear-spring) step)))))
+      ((2) (set! (-> profile front-compression-damping) (fmax 0.0 (fmin 2.0 (+ (-> profile front-compression-damping) step)))))
+      ((3) (set! (-> profile rear-compression-damping) (fmax 0.0 (fmin 2.0 (+ (-> profile rear-compression-damping) step)))))
+      ((4) (set! (-> profile rebound-damping) (fmax 0.0 (fmin 2.0 (+ (-> profile rebound-damping) step)))))
+      ((5) (set! (-> profile ride-height) (fmax -0.10 (fmin 0.10 (+ (-> profile ride-height) (* 0.01 (the float direction)))))))))
+  (none))
+
+(defun v-mirage-garage-adjust-engine! ((direction int))
+  (let ((profile *v-mirage-garage-engine-draft*) (delta (the float direction)))
+    (case *v-mirage-garage-selection*
+      ((0) (set! (-> profile max-rpm) (fmax 4000.0 (fmin 9000.0 (+ (-> profile max-rpm) (* 100.0 delta))))))
+      ((1) (set! (-> profile idle-rpm) (fmax 700.0 (fmin 1800.0 (+ (-> profile idle-rpm) (* 50.0 delta))))))
+      ((2) (set! (-> profile peak-torque-rpm) (+ (-> profile peak-torque-rpm) (* 100.0 delta))))
+      ((3) (set! (-> profile powerband-width) (fmax 1000.0 (fmin 8000.0 (+ (-> profile powerband-width) (* 250.0 delta))))))
+      ((4) (set! (-> profile inertia) (fmax 2048.0 (fmin 24576.0 (+ (-> profile inertia) (* 512.0 delta))))))
+      ((5) (set! (-> profile drag) (fmax 0.02 (fmin 0.8 (+ (-> profile drag) (* 0.02 delta))))))
+      ((6) (set! (-> profile throttle-response) (fmax 0.5 (fmin 16.0 (+ (-> profile throttle-response) (* 0.5 delta)))))))
+    (set! (-> profile peak-torque-rpm)
+          (fmax (+ (-> profile idle-rpm) 200.0)
+                (fmin (- (-> profile max-rpm) 300.0) (-> profile peak-torque-rpm)))))
+  (none))
+
+(defun v-mirage-garage-adjust-brakes! ((direction int))
+  (let ((profile *v-mirage-garage-brakes-draft*)
+        (delta (the float direction)))
+    (case *v-mirage-garage-selection*
+      ((0)
+       (set! (-> profile front-bias)
+             (fmax 30.0 (fmin 80.0 (+ (-> profile front-bias) delta)))))
+      ((1)
+       (set! (-> profile front-torque)
+             (fmax 70.0 (fmin 130.0 (+ (-> profile front-torque) (* 5.0 delta))))))
+      ((2)
+       (set! (-> profile rear-torque)
+             (fmax 70.0 (fmin 130.0 (+ (-> profile rear-torque) (* 5.0 delta))))))
+      ((3)
+       (set! (-> profile pedal-response)
+             (max 0 (min 2 (+ (-> profile pedal-response) direction)))))
+      ((4)
+       (set! (-> profile abs-mode)
+             (max 0 (min 3 (+ (-> profile abs-mode) direction)))))
+      ((5)
+       (set! (-> profile handbrake-strength)
+             (fmax 50.0 (fmin 150.0 (+ (-> profile handbrake-strength) (* 5.0 delta))))))))
+  (none))
+
+(defun v-mirage-garage-adjust-tires! ((direction int))
+  (let ((profile *v-mirage-garage-tires-draft*) (delta (the float direction)))
+    (case *v-mirage-garage-selection*
+      ((0) (set! (-> profile front-psi) (fmax 20.0 (fmin 45.0 (+ (-> profile front-psi) delta)))))
+      ((1) (set! (-> profile rear-psi) (fmax 20.0 (fmin 45.0 (+ (-> profile rear-psi) delta)))))
+      ((2) (set! (-> profile front-camber) (fmax -3.0 (fmin 1.0 (+ (-> profile front-camber) (* 0.1 delta))))))
+      ((3) (set! (-> profile rear-camber) (fmax -3.0 (fmin 1.0 (+ (-> profile rear-camber) (* 0.1 delta))))))
+      ((4) (set! (-> profile front-toe) (fmax -0.30 (fmin 0.30 (+ (-> profile front-toe) (* 0.05 delta))))))
+      ((5) (set! (-> profile rear-toe) (fmax -0.30 (fmin 0.30 (+ (-> profile rear-toe) (* 0.05 delta))))))))
+  (none))
+
+(defun v-mirage-garage-adjust-transmission! ((direction int))
+  (let ((profile *v-mirage-garage-transmission-draft*)
+        (automatic *v-mirage-garage-auto-shift-draft*)
+        (step (* 0.025 (the float direction))))
+    ;; Change only the selected gear; preserve a 0.025 gap to its neighbors.
+    (case *v-mirage-garage-selection*
+      ((0) (set! (-> profile final-drive) (fmax 10.0 (fmin 15.0 (+ (-> profile final-drive) step)))))
+      ((1) (set! (-> profile first)
+             (fmax (fmax 2.75 (+ (-> profile second) 0.025))
+                   (fmin 4.0 (+ (-> profile first) step)))))
+      ((2) (set! (-> profile second)
+             (fmax (fmax 1.75 (+ (-> profile third) 0.025))
+                   (fmin (fmin 2.75 (- (-> profile first) 0.025)) (+ (-> profile second) step)))))
+      ((3) (set! (-> profile third)
+             (fmax (fmax 1.2 (+ (-> profile fourth) 0.025))
+                   (fmin (fmin 1.8 (- (-> profile second) 0.025)) (+ (-> profile third) step)))))
+      ((4) (set! (-> profile fourth)
+             (fmax 0.8 (fmin (fmin 1.2 (- (-> profile third) 0.025)) (+ (-> profile fourth) step)))))
+      ((5) (set! (-> automatic upshift-rpm)
+             (fmax (fmax 3500.0 (+ (-> automatic downshift-rpm) 500.0))
+                   (fmin 5800.0 (+ (-> automatic upshift-rpm) (* 100.0 (the float direction)))))))
+      ((6) (set! (-> automatic downshift-rpm)
+             (fmax 1750.0 (fmin (fmin 3250.0 (- (-> automatic upshift-rpm) 500.0))
+                               (+ (-> automatic downshift-rpm) (* 50.0 (the float direction)))))))
+      ((7) (set! (-> automatic response)
+             (fmax 50.0 (fmin 200.0 (+ (-> automatic response) (* 10.0 (the float direction)))))))))
+  (none))
+
+(defun v-mirage-garage-update! ()
+  (let ((parameters (v-mirage-garage-parameter-count)))
+    (cond
+      (*v-mirage-garage-custom-confirm?*
+       (cond ((cpad-pressed? 0 circle)
+              (set! *v-mirage-garage-custom-confirm?* #f)
+              (sound-play "menu-back"))
+             ((cpad-pressed? 0 x) (v-mirage-garage-save-custom!))))
+      (*v-mirage-garage-info-open?*
+       (when (cpad-pressed? 0 square circle)
+         (set! *v-mirage-garage-info-open?* #f)
+         (sound-play "menu-back")))
+      ((cpad-pressed? 0 circle)
+       (v-mirage-garage-finish!)
+       (sound-play "menu-back"))
+      ((cpad-pressed? 0 l1 r1)
+       (set! *v-mirage-garage-page*
+             (mod (+ *v-mirage-garage-page* (if (cpad-pressed? 0 l1) 5 1)) 6))
+       (set! *v-mirage-garage-selection* 0))
+      ((cpad-pressed? 0 up down)
+       (set! *v-mirage-garage-selection*
+             (mod (+ *v-mirage-garage-selection*
+                     (if (cpad-pressed? 0 up) (+ parameters 2) 1))
+                  (+ parameters 3))))
+      ((cpad-pressed? 0 left right)
+       (when (< *v-mirage-garage-selection* parameters)
+         (case *v-mirage-garage-page*
+           ((0) (v-mirage-garage-adjust-suspension! (if (cpad-pressed? 0 left) -1 1)))
+           ((1) (v-mirage-garage-adjust-engine! (if (cpad-pressed? 0 left) -1 1)))
+           ((2) (v-mirage-garage-adjust-brakes! (if (cpad-pressed? 0 left) -1 1)))
+           ((3) (v-mirage-garage-adjust-tires! (if (cpad-pressed? 0 left) -1 1)))
+           ((4) (v-mirage-garage-adjust-transmission! (if (cpad-pressed? 0 left) -1 1))))
+         (v-mirage-garage-refresh-draft-preset!)))
+      ((cpad-pressed? 0 square)
+       (when (and (= *v-mirage-garage-page* 0)
+                  (or (= *v-mirage-garage-selection* 0) (= *v-mirage-garage-selection* 1)
+                      (= *v-mirage-garage-selection* 2)))
+         (set! *v-mirage-garage-info-open?* #t)
+         (sound-play "menu-pick")))
+      ((cpad-pressed? 0 x)
+       (cond
+         ((and (= *v-mirage-garage-page* 5) (< *v-mirage-garage-selection* parameters))
+          (v-mirage-garage-preset-action!))
+         ((= *v-mirage-garage-selection* parameters)
+          (v-mirage-garage-copy-auto-shift! *v-mirage-garage-auto-shift-applied*
+                                           *v-mirage-garage-auto-shift-draft*)
+          (v-mirage-garage-copy-transmission! *v-mirage-garage-transmission-applied*
+                                             *v-mirage-garage-transmission-draft*)
+          (v-mirage-garage-copy-tires! *v-mirage-garage-tires-applied* *v-mirage-garage-tires-draft*)
+          (v-mirage-garage-copy! *v-mirage-garage-applied* *v-mirage-garage-draft*)
+          (v-mirage-garage-copy-engine! *v-mirage-garage-engine-applied* *v-mirage-garage-engine-draft*)
+          (v-mirage-garage-copy-brakes! *v-mirage-garage-brakes-applied* *v-mirage-garage-brakes-draft*)
+          (set! *v-mirage-garage-enabled?*
+                (not (v-mirage-garage-profile-equal? *v-mirage-garage-applied-profile* *v-mirage-garage-stock-profile*)))
+          (set! *v-mirage-garage-engine-enabled?*
+                (not (and (= (-> *v-mirage-garage-applied-profile* engine max-rpm) (-> *v-mirage-garage-stock-profile* engine max-rpm))
+                          (= (-> *v-mirage-garage-applied-profile* engine idle-rpm) (-> *v-mirage-garage-stock-profile* engine idle-rpm))
+                          (= (-> *v-mirage-garage-applied-profile* engine peak-torque-rpm) (-> *v-mirage-garage-stock-profile* engine peak-torque-rpm))
+                          (= (-> *v-mirage-garage-applied-profile* engine powerband-width) (-> *v-mirage-garage-stock-profile* engine powerband-width))
+                          (= (-> *v-mirage-garage-applied-profile* engine inertia) (-> *v-mirage-garage-stock-profile* engine inertia))
+                          (= (-> *v-mirage-garage-applied-profile* engine drag) (-> *v-mirage-garage-stock-profile* engine drag))
+                          (= (-> *v-mirage-garage-applied-profile* engine throttle-response) (-> *v-mirage-garage-stock-profile* engine throttle-response)))))
+          (set! *v-mirage-garage-brakes-enabled?*
+                (not (and (= (-> *v-mirage-garage-applied-profile* brakes front-bias) (-> *v-mirage-garage-stock-profile* brakes front-bias))
+                          (= (-> *v-mirage-garage-applied-profile* brakes front-torque) (-> *v-mirage-garage-stock-profile* brakes front-torque))
+                          (= (-> *v-mirage-garage-applied-profile* brakes rear-torque) (-> *v-mirage-garage-stock-profile* brakes rear-torque))
+                          (= (-> *v-mirage-garage-applied-profile* brakes pedal-response) (-> *v-mirage-garage-stock-profile* brakes pedal-response))
+                          (= (-> *v-mirage-garage-applied-profile* brakes abs-mode) (-> *v-mirage-garage-stock-profile* brakes abs-mode))
+                          (= (-> *v-mirage-garage-applied-profile* brakes handbrake-strength) (-> *v-mirage-garage-stock-profile* brakes handbrake-strength)))))
+          (set! *v-mirage-garage-active-preset* *v-mirage-garage-draft-preset*)
+          (v-mirage-garage-finish!)
+          (sound-play "menu-pick"))
+         ((= *v-mirage-garage-selection* (+ parameters 1)) (v-mirage-garage-finish!))
+         ((= *v-mirage-garage-selection* (+ parameters 2)) (v-mirage-garage-defaults!))))))
+  (cpad-clear! 0 up down left right square x circle triangle l1 r1)
+  (none))
+
+;; All coordinates use the HUD's shared 512-wide safe area.
+(defun v-mirage-garage-label ((font font-context) (text string) (x int) (y int)
+                            (width int) (color font-color) (scale float) (center? symbol))
+  (set-origin! font x y)
+  (set-width! font width)
+  (set-height! font 24)
+  (set-scale! font scale)
+  (set-color! font color)
+  (set-flags! font (if center?
+                      (font-flags shadow kerning large middle)
+                      (font-flags shadow kerning large)))
+  ;; Encode raw labels once. Formatting them with ~A would insert printed-string quotes.
+  (pc-encode-utf8-string text *pc-encoded-temp-string*)
+  (print-game-text *pc-encoded-temp-string* font #f 44 (bucket-id hud-draw-hud-alpha))
+  (none))
+
+(defun v-mirage-garage-value ((row int) (draft? symbol))
+  (case *v-mirage-garage-page*
+    ((0)
+     (let ((profile (if draft? *v-mirage-garage-draft* *v-mirage-garage-applied*)))
+       (case row
+         ((0) (-> profile front-spring)) ((1) (-> profile rear-spring))
+         ((2) (-> profile front-compression-damping))
+         ((3) (-> profile rear-compression-damping)) ((4) (-> profile rebound-damping))
+         (else (-> profile ride-height)))))
+    ((1)
+     (let ((profile (if draft? *v-mirage-garage-engine-draft* *v-mirage-garage-engine-applied*)))
+       (case row
+         ((0) (-> profile max-rpm)) ((1) (-> profile idle-rpm))
+         ((2) (-> profile peak-torque-rpm)) ((3) (-> profile powerband-width))
+         ((4) (-> profile inertia)) ((5) (-> profile drag))
+         (else (-> profile throttle-response)))))
+    ((2)
+     (let ((profile (if draft? *v-mirage-garage-brakes-draft* *v-mirage-garage-brakes-applied*)))
+       (case row
+         ((0) (-> profile front-bias)) ((1) (-> profile front-torque))
+         ((2) (-> profile rear-torque)) ((3) (the float (-> profile pedal-response)))
+         ((4) (the float (-> profile abs-mode))) (else (-> profile handbrake-strength)))))
+    ((3)
+     (let ((profile (if draft? *v-mirage-garage-tires-draft* *v-mirage-garage-tires-applied*)))
+       (case row ((0) (-> profile front-psi)) ((1) (-> profile rear-psi))
+         ((2) (-> profile front-camber)) ((3) (-> profile rear-camber))
+         ((4) (-> profile front-toe)) (else (-> profile rear-toe)))))
+    (else
+     (let ((profile (if draft? *v-mirage-garage-transmission-draft*
+                                *v-mirage-garage-transmission-applied*)))
+       (case row ((0) (-> profile final-drive)) ((1) (-> profile first))
+         ((2) (-> profile second)) ((3) (-> profile third)) ((4) (-> profile fourth))
+         ((5) (if draft? (-> *v-mirage-garage-auto-shift-draft* upshift-rpm)
+                        (-> *v-mirage-garage-auto-shift-applied* upshift-rpm)))
+         ((6) (if draft? (-> *v-mirage-garage-auto-shift-draft* downshift-rpm)
+                        (-> *v-mirage-garage-auto-shift-applied* downshift-rpm)))
+         (else (if draft? (-> *v-mirage-garage-auto-shift-draft* response)
+                         (-> *v-mirage-garage-auto-shift-applied* response))))))))
+
+(defun v-mirage-garage-format-value ((row int) (draft? symbol))
+  ;; Lowercase f supports explicit precision; uppercase F always pads to four decimals.
+  ;; Only the displayed string is rounded, never the applied or draft profile.
+  (format (clear *temp-string*)
+    (case *v-mirage-garage-page*
+      ((0) (if (= row 5) "~0,,3f m" "~0,,3f"))
+      ((1) (cond ((< row 5) "~0,,0f") ((= row 5) "~0,,3f") (else "~0,,2f")))
+      ((3) (cond ((< row 2) "~0,,0f PSI") ((< row 4) "~0,,1f deg") (else "~0,,2f deg")))
+      ((4) (cond ((< row 5) "~0,,3f") ((< row 7) "~0,,0f RPM") (else "~0,,0f%")))
+      (else (case row ((0) "~0,,1f%") ((3 4) "~0,,0f") (else "~0,,0f%"))))
+    (v-mirage-garage-value row draft?))
+  *temp-string*)
+
+(defun v-mirage-garage-info-paragraph ((font font-context) (text string) (y int))
+  ;; Wrap a mutable copy, preserving the source wording and literal strings.
+  (format (clear *temp-string*) "~S" text)
+  (string-word-wrap *temp-string* 52)
+  (set-origin! font 58 y)
+  (set-width! font 396)
+  (set-height! font 104)
+  (set-scale! font 0.28)
+  (set-color! font (font-color white))
+  (set-flags! font (font-flags shadow kerning large))
+  (pc-encode-utf8-string *temp-string* *pc-encoded-temp-string*)
+  (print-game-text *pc-encoded-temp-string* font #f 44 (bucket-id hud-draw-hud-alpha))
+  (none))
+
+(defun v-mirage-garage-draw-info! ()
+  (let ((font (new 'stack 'font-context *font-default-matrix* 0 0 0.0
+                 (font-color default) (font-flags shadow kerning)))
+        (rear? (= *v-mirage-garage-selection* 1))
+        (compression? (= *v-mirage-garage-selection* 2)))
+    (with-dma-buffer-add-bucket ((buf (-> *display* frames (-> *display* on-screen) global-buf))
+                               (bucket-id hud-draw-hud-alpha))
+      (draw-sprite2d-xy buf 40 32 432 366
+        (new 'static 'rgba :r 12 :g 20 :b 24 :a 120) #x3fffff))
+    (v-mirage-garage-label font (cond (compression? "FRONT COMPRESSION DAMPING")
+            (rear? "REAR SPRING") (else "FRONT SPRING"))
+      58 48 396 (font-color cyan) 0.32 #f)
+    (v-mirage-garage-info-paragraph font
+      (if compression?
+          "Controls how quickly the front suspension compresses when hitting bumps, braking, or shifting weight forward. It affects compression speed, not spring stiffness or available suspension travel."
+      (if rear?
+          "Adjusts how the back of a car supports weight, handles body roll, and maintains tire grip during acceleration, braking, and cornering."
+          "Adjusts how your car supports weight, manages body motion, and balances grip between the front and rear axles.") )
+      86)
+    ;; Allocate extra vertical space for the longer rear and compression explanations.
+    (v-mirage-garage-label font (if compression? "HIGH COMPRESSION DAMPING:"
+          (if rear? "STIFFER REAR SPRINGS:" "STIFFER FRONT SPRINGS:"))
+      58 (if compression? 166 (if rear? 142 158)) 396 (font-color cyan) 0.28 #f)
+    (v-mirage-garage-info-paragraph font
+      (if compression?
+          "Restricts how quickly the front suspension compresses. Excessive damping transfers bumps and impacts into the chassis, making the ride harsh and potentially reducing front tire grip on uneven terrain."
+      (if rear?
+          "Reduces rear body roll and keeps the back of the car from sitting down under acceleration. They can make the rear tires lose grip more easily, particularly over bumps or when the rear springs are much stiffer relative to the front."
+          "Reduce body roll and dive under braking.") )
+      (if compression? 190 (if rear? 166 184)))
+    (v-mirage-garage-label font (if compression? "LOW COMPRESSION DAMPING:"
+          (if rear? "SOFTER REAR SPRINGS:" "SOFTER FRONT SPRINGS:"))
+      58 (if compression? 278 (if rear? 268 224)) 396 (font-color cyan) 0.28 #f)
+    (v-mirage-garage-info-paragraph font
+      (if compression?
+          "Allows the front suspension to compress more quickly. Too little damping can cause excessive nose dive under braking and make the vehicle feel difficult to control."
+      (if rear?
+          "Helps the rear tires stay planted over bumps for better traction. However, when paired with much stiffer front springs, the front tires may lose grip first during cornering."
+          "Allow more travel and stored energy, keeping front tires planted over bumps and speeding up rearward weight transfer on acceleration.") )
+      (if compression? 302 (if rear? 294 250)))
+    (v-mirage-garage-label font "<PAD_SQUARE> Close Info     <PAD_CIRCLE> Back"
+      58 376 396 (font-color white) 0.26 #f))
+  (none))
+
+(defun v-mirage-garage-draw-presets! ()
+  (let ((font (new 'stack 'font-context *font-default-matrix* 0 0 0.0
+                 (font-color default) (font-flags shadow kerning)))
+        (selection *v-mirage-garage-selection*))
+    (with-dma-buffer-add-bucket ((buf (-> *display* frames (-> *display* on-screen) global-buf))
+                               (bucket-id hud-draw-hud-alpha))
+      (draw-sprite2d-xy buf 40 32 432 366
+        (new 'static 'rgba :r 12 :g 20 :b 24 :a 120) #x3fffff)
+      (if (< selection 8)
+          (draw-sprite2d-xy buf 48 (+ 114 (* selection 19)) 416 19
+            (new 'static 'rgba :r 8 :g 58 :b 68 :a 88) #x3fffff)
+          (draw-sprite2d-xy buf (+ 52 (* (- selection 8) 138)) 282 132 24
+            (new 'static 'rgba :r 8 :g 58 :b 68 :a 88) #x3fffff)))
+    (v-mirage-garage-label font "V-MIRAGE GARAGE V2 - PRESETS" 54 45 404 (font-color cyan) 0.30 #f)
+    (format (clear *temp-string*) "Active: ~S" (v-mirage-garage-preset-name *v-mirage-garage-active-preset*))
+    (v-mirage-garage-label font *temp-string* 54 75 200 (font-color white) 0.25 #f)
+    (format (clear *temp-string*) "Draft: ~S" (v-mirage-garage-preset-name *v-mirage-garage-draft-preset*))
+    (v-mirage-garage-label font *temp-string* 270 75 188 (font-color yellow) 0.25 #f)
+    (v-mirage-garage-label font
+      (if *v-mirage-garage-custom-saved?* "Custom saved for this session" "Custom not saved yet")
+      54 96 404 (font-color yellow) 0.22 #f)
+    (dotimes (row 8)
+      (v-mirage-garage-label font
+        (case row ((0) "Activate Custom") ((1) "Save Custom") ((2) "Edit Custom") ((3) "Reload Custom") ((4) "RALLY") ((5) "ASSISTED DRIVING") ((6) "STABILITY") (else "PLAYFUL"))
+        54 (+ 118 (* row 19)) 404
+        (if (= selection row) (font-color cyan) (font-color white)) 0.28 #f))
+    (dotimes (action 3)
+      (v-mirage-garage-label font
+        (case action ((0) "Apply") ((1) "Cancel") (else "Restore Defaults"))
+        (+ 52 (* action 138)) 284 132
+        (if (= selection (+ 8 action)) (font-color cyan) (font-color white)) 0.26 #t))
+    (v-mirage-garage-label font
+      (case selection
+        ((0 3) "Load saved Custom into Draft, then Apply.")
+        ((1) "Save APPLIED values; confirm before overwriting.")
+        ((2) "Edit Draft, Apply, then Save Custom.")
+        ((4) "High-Speed Desert Performance")
+        ((5) "Easier, More Predictable Handling")
+        ((6) "Reduced Skidding & Improved Control")
+        ((7) "Lively Rotation & Controlled Slides")
+        ((8) "Apply Draft to your Mirage.") ((9) "Discard Draft and return.")
+        (else "Restore this Mirage's stock Draft; Custom is preserved."))
+      54 317 404 (font-color cyan) 0.22 #f)
+    (v-mirage-garage-label font "<PAD_L1><PAD_R1> Category" 54 350 146 (font-color white) 0.23 #f)
+    (v-mirage-garage-label font "<PAD_DPAD_UP_DOWN> Navigate" 208 350 250 (font-color white) 0.23 #f)
+    (v-mirage-garage-label font "<PAD_X> Select / Apply" 54 376 146 (font-color white) 0.23 #f)
+    (v-mirage-garage-label font "<PAD_CIRCLE> Cancel / Back" 208 376 136 (font-color white) 0.23 #f)
+    (v-mirage-garage-label font "<PAD_SQUARE> Info" 346 376 112 (font-color white) 0.23 #f))
+  (none))
+
+(defun v-mirage-garage-draw-custom-confirm! ()
+  (let ((font (new 'stack 'font-context *font-default-matrix* 0 0 0.0
+                 (font-color default) (font-flags shadow kerning))))
+    (with-dma-buffer-add-bucket ((buf (-> *display* frames (-> *display* on-screen) global-buf))
+                               (bucket-id hud-draw-hud-alpha))
+      (draw-sprite2d-xy buf 40 32 432 366
+        (new 'static 'rgba :r 12 :g 20 :b 24 :a 120) #x3fffff))
+    (v-mirage-garage-label font "OVERWRITE SAVED CUSTOM?" 58 105 396 (font-color cyan) 0.30 #f)
+    (v-mirage-garage-info-paragraph font
+      "Replace the saved Custom with the currently APPLIED tuning. Uncommitted Draft changes are excluded. Custom storage lasts for this game session."
+      156)
+    (v-mirage-garage-label font "<PAD_X> Confirm     <PAD_CIRCLE> Keep Custom"
+      58 284 396 (font-color white) 0.26 #f))
+  (none))
+
+(defun v-mirage-garage-draw! ()
+  (when *v-mirage-garage-open?*
+    (if *v-mirage-garage-custom-confirm?*
+        (v-mirage-garage-draw-custom-confirm!)
+    (if *v-mirage-garage-info-open?*
+        (v-mirage-garage-draw-info!)
+    (if (= *v-mirage-garage-page* 5)
+        (v-mirage-garage-draw-presets!)
+    (let ((font (new 'stack 'font-context *font-default-matrix* 0 0 0.0
+                   (font-color default) (font-flags shadow kerning)))
+          (parameters (v-mirage-garage-parameter-count))
+          (label-x 54) (label-width 226)
+          (applied-x 284) (draft-x 380) (value-width 78)
+          (table-y 102) (row-height (if (= *v-mirage-garage-page* 4) 20 23)) (actions-y 284))
+      (with-dma-buffer-add-bucket ((buf (-> *display* frames (-> *display* on-screen) global-buf))
+                                 (bucket-id hud-draw-hud-alpha))
+        (draw-sprite2d-xy buf 40 32 432 366
+          (new 'static 'rgba :r 12 :g 20 :b 24 :a 120) #x3fffff)
+        (when (< *v-mirage-garage-selection* parameters)
+          (draw-sprite2d-xy buf 48 (+ table-y (* *v-mirage-garage-selection* row-height) -2)
+            416 row-height (new 'static 'rgba :r 8 :g 58 :b 68 :a 88) #x3fffff))
+        (draw-sprite2d-xy buf 52 274 408 1
+          (new 'static 'rgba :r 48 :g 90 :b 96 :a 100) #x3fffff)
+        (when (>= *v-mirage-garage-selection* parameters)
+          (draw-sprite2d-xy buf (+ 52 (* (- *v-mirage-garage-selection* parameters) 138))
+            (- actions-y 2) 132 24
+            (new 'static 'rgba :r 8 :g 58 :b 68 :a 88) #x3fffff)))
+      (v-mirage-garage-label font
+        (case *v-mirage-garage-page*
+          ((0) "V-MIRAGE GARAGE V2 - SUSPENSION")
+          ((1) "V-MIRAGE GARAGE V2 - ENGINE")
+          ((2) "V-MIRAGE GARAGE V2 - BRAKES")
+          ((3) "V-MIRAGE GARAGE V2 - TIRES")
+          (else "V-MIRAGE GARAGE V2 - TRANSMISSION"))
+        label-x 45 404 (font-color cyan) 0.30 #f)
+      (v-mirage-garage-label font "Parameter" label-x 77 label-width (font-color white) 0.28 #f)
+      (v-mirage-garage-label font "Applied" applied-x 77 value-width (font-color white) 0.28 #t)
+      (v-mirage-garage-label font "Draft" draft-x 77 value-width (font-color yellow) 0.28 #t)
+      (dotimes (row parameters)
+        (let ((y (+ table-y (* row row-height)))
+              (name
+                (case *v-mirage-garage-page*
+                  ((0) (case row ((0) "Front Spring") ((1) "Rear Spring")
+                         ((2) "Front Compression Damping") ((3) "Rear Compression Damping")
+                         ((4) "Rebound Damping") (else "Ride Preload")))
+                  ((1) (case row ((0) "Rev Limiter (RPM)") ((1) "Idle (RPM)")
+                         ((2) "Peak Torque (RPM)") ((3) "Powerband (RPM)")
+                         ((4) "Engine Inertia") ((5) "Engine Drag") (else "Throttle Rate (/s)")))
+                  ((3) (case row ((0) "Front Tire Pressure") ((1) "Rear Tire Pressure")
+                         ((2) "Front Camber Offset") ((3) "Rear Camber Offset")
+                         ((4) "Front Toe") (else "Rear Toe")))
+                  ((4) (case row ((0) "Final Drive") ((1) "1st Gear") ((2) "2nd Gear")
+                         ((3) "3rd Gear") ((4) "4th Gear") ((5) "Upshift RPM")
+                         ((6) "Downshift RPM") (else "Shift Response")))
+                  (else (case row ((0) "Front Bias") ((1) "Front Torque")
+                          ((2) "Rear Torque") ((3) "Pedal Curve")
+                          ((4) "ABS Level") (else "Handbrake"))))))
+          (v-mirage-garage-label font name label-x y label-width
+            (if (= row *v-mirage-garage-selection*) (font-color cyan) (font-color white)) 0.28 #f)
+          (v-mirage-garage-label font (v-mirage-garage-format-value row #f)
+            applied-x y value-width (font-color white) 0.28 #t)
+          (v-mirage-garage-label font (v-mirage-garage-format-value row #t)
+            draft-x y value-width (font-color yellow) 0.28 #t)))
+      (dotimes (action 3)
+        (v-mirage-garage-label font
+          (case action ((0) "Apply") ((1) "Cancel") (else "Restore Defaults"))
+          (+ 52 (* action 138)) actions-y 132
+          (if (= *v-mirage-garage-selection* (+ parameters action))
+              (font-color cyan) (font-color white)) 0.26 #t))
+      (when (= *v-mirage-garage-page* 2)
+        (v-mirage-garage-label font
+          (case *v-mirage-garage-selection*
+            ((3) "0 Progressive   1 Linear   2 Aggressive")
+            ((4) "0 Off   1 Low   2 Medium   3 High")
+            (else "Torque and handbrake: percent of stock."))
+          label-x 317 404 (font-color cyan) 0.24 #f))
+      (when (= *v-mirage-garage-page* 3)
+        (v-mirage-garage-label font "Camber: offset from stock. Positive toe: toe-in."
+          label-x 317 404 (font-color cyan) 0.24 #f))
+      (when (= *v-mirage-garage-page* 4)
+        (v-mirage-garage-label font "Shift settings: automatic only. Response changes dwell."
+          label-x 317 404 (font-color cyan) 0.23 #f))
+      ;; The font bank supports a vertical D-pad alias, but no left/right aliases.
+      ;; Compose the horizontal glyph from the same native D-pad parts and offsets.
+      (v-mirage-garage-label font "<PAD_L1><PAD_R1> Category"
+        54 350 146 (font-color white) 0.23 #f)
+      (v-mirage-garage-label font "<PAD_DPAD_UP_DOWN> Navigate"
+        208 350 126 (font-color white) 0.23 #f)
+      (v-mirage-garage-label font
+        "~Y~3L<PAD_PART_DPAD_L>~Z~22L~+17H~-13V<PAD_PART_DPAD_U>~Z~22L~+17H~+14V<PAD_PART_DPAD_D>~Z~3L~+32H<PAD_PART_DPAD_R>~Z~+56H Adjust"
+        346 350 112 (font-color white) 0.23 #f)
+      (v-mirage-garage-label font "<PAD_X> Select / Apply"
+        54 376 146 (font-color white) 0.23 #f)
+      (v-mirage-garage-label font "<PAD_CIRCLE> Cancel / Back"
+        208 376 136 (font-color white) 0.23 #f)
+      (v-mirage-garage-label font "<PAD_SQUARE> Info"
+        346 376 112 (font-color white) 0.23 #f))))))
+  (none))
+
+
+;; Shared V2 UI for the explicitly registered six-car expansion.
+;; Garage V2 owns named suspension and engine values. Draft edits never reach physics
+;; until Apply copies them into the session profile in GAME.
+(define *v-car-garage-current* (the-as v-car-garage-bank #f))
+(define *v-car-garage-open?* #f)
+(define *v-car-garage-selection* 0)
+(define *v-car-garage-page* 0)
+(define *v-car-garage-info-open?* #f)
+(define *v-car-garage-custom-confirm?* #f)
+
+(defun v-car-garage-parameter-count ()
+  (case *v-car-garage-page* ((1) 7) ((4 6) 8) ((5) 2) (else 6)))
+
+
+(defun v-car-garage-preset-name ((id int))
+  (case id ((-2) "STOCK") ((-1) "MODIFIED") ((0) "OFF-ROAD") ((1) "SPORT")
+    ((2) "STABILITY") ((3) "PLAYFUL") (else "CUSTOM")))
+
+
+(defun v-car-garage-preset-source ((id int))
+  (cond ((= id -2) (-> *v-car-garage-current* stock))
+        ((= id 4) (-> *v-car-garage-current* custom))
+        (else (-> (-> *v-car-garage-current* presets) data id))))
+
+(defun v-car-garage-source-boost ((id int))
+  (if (= id 4) (-> *v-car-garage-current* custom-boost) (-> *v-car-garage-current* stock-boost)))
+
+(defun v-car-garage-copy-all! ((destination v-turtle-garage-profile) (boost v-car-garage-boost)
+                              (source v-turtle-garage-profile) (source-boost v-car-garage-boost))
+  (v-turtle-garage-copy-profile! destination source)
+  (set! (-> boost strength) (-> source-boost strength))
+  (set! (-> boost duration) (-> source-boost duration))
+  (none))
+
+(defun v-car-garage-all-equal? ((a v-turtle-garage-profile) (ab v-car-garage-boost)
+                               (b v-turtle-garage-profile) (bb v-car-garage-boost))
+  (and (v-turtle-garage-profile-equal? a b) (= (-> ab strength) (-> bb strength)) (= (-> ab duration) (-> bb duration))))
+
+(defun v-car-garage-refresh-draft-preset! ()
+  (when (and (!= (-> *v-car-garage-current* draft-id) -1)
+             (not (v-car-garage-all-equal? (-> *v-car-garage-current* draft) (-> *v-car-garage-current* draft-boost)
+                    (v-car-garage-preset-source (-> *v-car-garage-current* draft-id))
+                    (v-car-garage-source-boost (-> *v-car-garage-current* draft-id)))))
+    (set! (-> *v-car-garage-current* draft-id) -1))
+  (none))
+
+
+(defun v-car-garage-preview-preset! ((id int))
+  (when (or (!= id 4) (-> *v-car-garage-current* custom-saved?))
+    (v-car-garage-copy-all! (-> *v-car-garage-current* draft) (-> *v-car-garage-current* draft-boost)
+      (v-car-garage-preset-source id) (v-car-garage-source-boost id))
+    (set! (-> *v-car-garage-current* draft-id) id)
+    (sound-play "menu-pick"))
+  (none))
+
+
+(defun v-car-garage-save-custom! ()
+  (v-car-garage-copy-all! (-> *v-car-garage-current* custom) (-> *v-car-garage-current* custom-boost)
+    (-> *v-car-garage-current* applied) (-> *v-car-garage-current* applied-boost))
+  (set! (-> *v-car-garage-current* custom-saved?) #t)
+  (set! *v-car-garage-custom-confirm?* #f)
+  (v-car-garage-refresh-draft-preset!)
+  (sound-play "menu-pick")
+  (none))
+
+
+(defun v-car-garage-preset-action! ()
+  (case *v-car-garage-selection*
+    ((0 1 2 3 4) (v-car-garage-preview-preset! *v-car-garage-selection*))
+    ((5) (if (-> *v-car-garage-current* custom-saved?)
+             (set! *v-car-garage-custom-confirm?* #t)
+             (v-car-garage-save-custom!)))
+    ((6)
+     (if (-> *v-car-garage-current* custom-saved?)
+         (v-car-garage-preview-preset! 4)
+         (begin
+           (v-car-garage-copy-all! (-> *v-car-garage-current* draft) (-> *v-car-garage-current* draft-boost)
+             (-> *v-car-garage-current* applied) (-> *v-car-garage-current* applied-boost))
+           (set! (-> *v-car-garage-current* draft-id) -1)))
+     (set! *v-car-garage-page* 0)
+     (set! *v-car-garage-selection* 0))
+    ((7) (v-car-garage-preview-preset! 4)))
+  (none))
+
+(defun v-car-garage-open! ((bank v-car-garage-bank))
+  (when bank
+    (set! *v-car-garage-current* bank)
+    (when (and (!= (-> bank active-id) -1)
+               (not (v-car-garage-all-equal? (-> bank applied) (-> bank applied-boost)
+                      (v-car-garage-preset-source (-> bank active-id)) (v-car-garage-source-boost (-> bank active-id)))))
+      (set! (-> bank active-id) -1))
+    (v-car-garage-copy-all! (-> bank draft) (-> bank draft-boost) (-> bank applied) (-> bank applied-boost))
+    (set! (-> bank draft-id) (-> bank active-id))
+    (set! *v-car-garage-page* 0) (set! *v-car-garage-selection* 0)
+    (set! *v-car-garage-info-open?* #f) (set! *v-car-garage-custom-confirm?* #f)
+    (set! *v-car-garage-open?* #t)
+    (set! *popup-menu-open* #t) (set-master-mode 'menu)
+    (sound-play "menu-pick"))
+  (none))
+
+
+
+
+
+(defun v-car-garage-defaults! ()
+  (case *v-car-garage-page*
+    ((0) (v-turtle-garage-copy! (-> *v-car-garage-current* draft suspension) (-> *v-car-garage-current* stock suspension)))
+    ((1) (v-turtle-garage-copy-engine! (-> *v-car-garage-current* draft engine) (-> *v-car-garage-current* stock engine)))
+    ((2) (v-turtle-garage-copy-brakes! (-> *v-car-garage-current* draft brakes) (-> *v-car-garage-current* stock brakes)))
+    ((3) (v-turtle-garage-copy-tires! (-> *v-car-garage-current* draft tires) (-> *v-car-garage-current* stock tires)))
+    ((4)
+     (v-turtle-garage-copy-transmission! (-> *v-car-garage-current* draft transmission) (-> *v-car-garage-current* stock transmission))
+     (v-turtle-garage-copy-auto-shift! (-> *v-car-garage-current* draft automatic) (-> *v-car-garage-current* stock automatic)))
+    ((5)
+     (set! (-> *v-car-garage-current* draft-boost strength) (-> *v-car-garage-current* stock-boost strength))
+     (set! (-> *v-car-garage-current* draft-boost duration) (-> *v-car-garage-current* stock-boost duration)))
+    ((6) (v-car-garage-preview-preset! -2)))
+  (v-car-garage-refresh-draft-preset!)
+  (none))
+
+
+(defun v-car-garage-finish! ()
+  (when *v-car-garage-open?*
+    (v-car-garage-copy-all! (-> *v-car-garage-current* draft) (-> *v-car-garage-current* draft-boost)
+      (-> *v-car-garage-current* applied) (-> *v-car-garage-current* applied-boost))
+    (set! (-> *v-car-garage-current* draft-id) (-> *v-car-garage-current* active-id))
+    (set! *v-car-garage-info-open?* #f) (set! *v-car-garage-custom-confirm?* #f)
+    (set! *v-car-garage-open?* #f) (set! *popup-menu-open* #f) (set-master-mode 'game))
+  (none))
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+(defun v-car-garage-get ((page int) (row int) (state int))
+  (let ((profile (case state ((0) (-> *v-car-garage-current* applied)) ((1) (-> *v-car-garage-current* draft)) (else (-> *v-car-garage-current* stock)))))
+    (case page
+      ((0) (case row ((0) (-> profile suspension front-spring)) ((1) (-> profile suspension rear-spring)) ((2) (-> profile suspension front-compression-damping)) ((3) (-> profile suspension rear-compression-damping)) ((4) (-> profile suspension rebound-damping)) ((5) (-> profile suspension ride-height)) (else 0.0)))
+      ((1) (case row ((0) (-> profile engine max-rpm)) ((1) (-> profile engine idle-rpm)) ((2) (-> profile engine peak-torque-rpm)) ((3) (-> profile engine powerband-width)) ((4) (-> profile engine inertia)) ((5) (-> profile engine drag)) ((6) (-> profile engine throttle-response)) (else 0.0)))
+      ((2) (case row ((0) (-> profile brakes front-bias)) ((1) (-> profile brakes front-torque)) ((2) (-> profile brakes rear-torque)) ((3) (the float (-> profile brakes pedal-response))) ((4) (the float (-> profile brakes abs-mode))) ((5) (-> profile brakes handbrake-strength)) (else 0.0)))
+      ((3) (case row ((0) (-> profile tires front-psi)) ((1) (-> profile tires rear-psi)) ((2) (-> profile tires front-camber)) ((3) (-> profile tires rear-camber)) ((4) (-> profile tires front-toe)) ((5) (-> profile tires rear-toe)) (else 0.0)))
+      ((4) (case row ((0) (-> profile transmission final-drive)) ((1) (-> profile transmission first)) ((2) (-> profile transmission second)) ((3) (-> profile transmission third)) ((4) (-> profile transmission fourth)) ((5) (-> profile automatic upshift-rpm)) ((6) (-> profile automatic downshift-rpm)) ((7) (-> profile automatic response)) (else 0.0)))
+      (else (let ((boost (case state ((0) (-> *v-car-garage-current* applied-boost)) ((1) (-> *v-car-garage-current* draft-boost)) (else (-> *v-car-garage-current* stock-boost)))))
+              (if (zero? row) (-> boost strength) (-> boost duration)))))))
+
+(defun v-car-garage-value ((row int) (draft? symbol))
+  (v-car-garage-get *v-car-garage-page* row (if draft? 1 0)))
+
+(defun v-car-garage-limit ((page int) (row int) (upper? symbol))
+  (let ((stock (v-car-garage-get page row 2)))
+    (case page
+      ((0) (case row ((0 1) (* stock (if upper? 1.5 0.5))) ((2 3) (* stock (if upper? 2.0 0.0)))
+                    ((4) (if upper? 2.0 0.0)) (else (if upper? 0.10 -0.10))))
+      ((1) (case row ((0) (* stock (if upper? 1.2 0.7))) ((1) (* stock (if upper? 1.5 0.75)))
+                    ((2) (if upper? (- (v-car-garage-get 1 0 1) 300.0) (+ (v-car-garage-get 1 1 1) 200.0)))
+                    ((3 4) (* stock (if upper? 2.0 0.5))) ((5) (if upper? 0.8 0.02)) (else (if upper? 16.0 0.5))))
+      ((2) (case row ((0) (if upper? 80.0 30.0)) ((1 2) (if upper? 130.0 70.0))
+                    ((3) (if upper? 2.0 0.0)) ((4) (if upper? 3.0 0.0)) (else (if upper? 150.0 50.0))))
+      ((3) (case row ((0 1) (if upper? 45.0 20.0)) ((2 3) (if upper? 1.0 -3.0)) (else (if upper? 0.30 -0.30))))
+      ((4) (case row ((0 1 2 3 4) (* stock (if upper? 1.25 0.75)))
+                    ((5 6) (* stock (if upper? 1.2 0.7))) (else (if upper? 200.0 50.0))))
+      (else (if (zero? row) (* stock (if upper? 1.5 0.5))
+                (fmax 0.05 (* stock (if upper? 1.5 0.5))))))))
+
+(defun v-car-garage-set! ((page int) (row int) (value float))
+  (let ((profile (-> *v-car-garage-current* draft)))
+    (case page
+      ((0) (case row ((0) (set! (-> profile suspension front-spring) value)) ((1) (set! (-> profile suspension rear-spring) value)) ((2) (set! (-> profile suspension front-compression-damping) value)) ((3) (set! (-> profile suspension rear-compression-damping) value)) ((4) (set! (-> profile suspension rebound-damping) value)) ((5) (set! (-> profile suspension ride-height) value))))
+      ((1) (case row ((0) (set! (-> profile engine max-rpm) value)) ((1) (set! (-> profile engine idle-rpm) value)) ((2) (set! (-> profile engine peak-torque-rpm) value)) ((3) (set! (-> profile engine powerband-width) value)) ((4) (set! (-> profile engine inertia) value)) ((5) (set! (-> profile engine drag) value)) ((6) (set! (-> profile engine throttle-response) value))))
+      ((2) (case row ((0) (set! (-> profile brakes front-bias) value)) ((1) (set! (-> profile brakes front-torque) value)) ((2) (set! (-> profile brakes rear-torque) value)) ((3) (set! (-> profile brakes pedal-response) (the int value))) ((4) (set! (-> profile brakes abs-mode) (the int value))) ((5) (set! (-> profile brakes handbrake-strength) value))))
+      ((3) (case row ((0) (set! (-> profile tires front-psi) value)) ((1) (set! (-> profile tires rear-psi) value)) ((2) (set! (-> profile tires front-camber) value)) ((3) (set! (-> profile tires rear-camber) value)) ((4) (set! (-> profile tires front-toe) value)) ((5) (set! (-> profile tires rear-toe) value))))
+      ((4) (case row ((0) (set! (-> profile transmission final-drive) value)) ((1) (set! (-> profile transmission first) value)) ((2) (set! (-> profile transmission second) value)) ((3) (set! (-> profile transmission third) value)) ((4) (set! (-> profile transmission fourth) value)) ((5) (set! (-> profile automatic upshift-rpm) value)) ((6) (set! (-> profile automatic downshift-rpm) value)) ((7) (set! (-> profile automatic response) value))))
+      (else (if (zero? row) (set! (-> *v-car-garage-current* draft-boost strength) value)
+                    (set! (-> *v-car-garage-current* draft-boost duration) value)))))
+  (none))
+
+(defun v-car-garage-adjust! ((direction int))
+  (let* ((page *v-car-garage-page*) (row *v-car-garage-selection*)
+         (step (case page ((0) (if (= row 5) 0.01 0.005))
+                  ((1) (case row ((0 2) 100.0) ((1 3) 50.0) ((4) 512.0) ((5) 0.02) (else 0.5)))
+                  ((2) (if (or (= row 1) (= row 2) (= row 5)) 5.0 1.0))
+                  ((3) (cond ((< row 2) 1.0) ((< row 4) 0.1) (else 0.05)))
+      ((4) (cond ((< row 5) 0.025) ((= row 5) 50.0) ((= row 6) 50.0) (else 10.0)))
+                  (else (if (zero? row) 0.025 0.05))))
+         (low (v-car-garage-limit page row #f)) (high (v-car-garage-limit page row #t)))
+    (when (= page 4)
+      (when (and (> row 0) (< row 5))
+        (when (> row 1) (set! high (fmin high (- (v-car-garage-get 4 (- row 1) 1) 0.025))))
+        (when (< row 4) (set! low (fmax low (+ (v-car-garage-get 4 (+ row 1) 1) 0.025)))))
+      (when (= row 5) (set! low (fmax low (+ (v-car-garage-get 4 6 1) 500.0))))
+      (when (= row 6) (set! high (fmin high (- (v-car-garage-get 4 5 1) 500.0)))))
+    (v-car-garage-set! page row (fmax low (fmin high (+ (v-car-garage-get page row 1) (* step (the float direction))))))
+    (when (and (= page 1) (< row 2))
+      (v-car-garage-set! 1 2 (fmax (v-car-garage-limit 1 2 #f) (fmin (v-car-garage-limit 1 2 #t) (v-car-garage-get 1 2 1))))))
+  (none))
+
+(defun v-car-garage-update! ()
+  (let ((parameters (v-car-garage-parameter-count)))
+    (cond
+      (*v-car-garage-custom-confirm?*
+       (cond ((cpad-pressed? 0 circle) (set! *v-car-garage-custom-confirm?* #f))
+             ((cpad-pressed? 0 x) (v-car-garage-save-custom!))))
+      (*v-car-garage-info-open?*
+       (when (cpad-pressed? 0 square circle) (set! *v-car-garage-info-open?* #f)))
+      ((cpad-pressed? 0 circle) (v-car-garage-finish!))
+      ((cpad-pressed? 0 l1 r1)
+       (set! *v-car-garage-page* (mod (+ *v-car-garage-page* (if (cpad-pressed? 0 l1) 6 1)) 7))
+       (set! *v-car-garage-selection* 0))
+      ((cpad-pressed? 0 up down)
+       (set! *v-car-garage-selection* (mod (+ *v-car-garage-selection* (if (cpad-pressed? 0 up) (+ parameters 2) 1)) (+ parameters 3))))
+      ((cpad-pressed? 0 left right)
+       (when (and (< *v-car-garage-page* 6) (< *v-car-garage-selection* parameters))
+         (v-car-garage-adjust! (if (cpad-pressed? 0 left) -1 1))
+         (v-car-garage-refresh-draft-preset!)))
+      ((cpad-pressed? 0 square)
+       (when (and (= *v-car-garage-page* 0) (< *v-car-garage-selection* 3)) (set! *v-car-garage-info-open?* #t)))
+      ((cpad-pressed? 0 x)
+       (cond
+         ((and (= *v-car-garage-page* 6) (< *v-car-garage-selection* 8)) (v-car-garage-preset-action!))
+         ((= *v-car-garage-selection* parameters)
+          (v-car-garage-copy-all! (-> *v-car-garage-current* applied) (-> *v-car-garage-current* applied-boost)
+            (-> *v-car-garage-current* draft) (-> *v-car-garage-current* draft-boost))
+          (set! (-> *v-car-garage-current* enabled?) (not (v-turtle-garage-profile-equal? (-> *v-car-garage-current* applied) (-> *v-car-garage-current* stock))))
+          (set! (-> *v-car-garage-current* boost-enabled?)
+            (not (and (= (-> *v-car-garage-current* applied-boost strength) (-> *v-car-garage-current* stock-boost strength))
+                      (= (-> *v-car-garage-current* applied-boost duration) (-> *v-car-garage-current* stock-boost duration)))))
+          (set! (-> *v-car-garage-current* engine-enabled?) (not (and (= (-> *v-car-garage-current* applied engine max-rpm) (-> *v-car-garage-current* stock engine max-rpm)) (= (-> *v-car-garage-current* applied engine idle-rpm) (-> *v-car-garage-current* stock engine idle-rpm)) (= (-> *v-car-garage-current* applied engine peak-torque-rpm) (-> *v-car-garage-current* stock engine peak-torque-rpm)) (= (-> *v-car-garage-current* applied engine powerband-width) (-> *v-car-garage-current* stock engine powerband-width)) (= (-> *v-car-garage-current* applied engine inertia) (-> *v-car-garage-current* stock engine inertia)) (= (-> *v-car-garage-current* applied engine drag) (-> *v-car-garage-current* stock engine drag)) (= (-> *v-car-garage-current* applied engine throttle-response) (-> *v-car-garage-current* stock engine throttle-response)))))
+          (set! (-> *v-car-garage-current* brakes-enabled?) (not (and (= (-> *v-car-garage-current* applied brakes front-bias) (-> *v-car-garage-current* stock brakes front-bias)) (= (-> *v-car-garage-current* applied brakes front-torque) (-> *v-car-garage-current* stock brakes front-torque)) (= (-> *v-car-garage-current* applied brakes rear-torque) (-> *v-car-garage-current* stock brakes rear-torque)) (= (-> *v-car-garage-current* applied brakes pedal-response) (-> *v-car-garage-current* stock brakes pedal-response)) (= (-> *v-car-garage-current* applied brakes abs-mode) (-> *v-car-garage-current* stock brakes abs-mode)) (= (-> *v-car-garage-current* applied brakes handbrake-strength) (-> *v-car-garage-current* stock brakes handbrake-strength)))))
+          (set! (-> *v-car-garage-current* active-id) (-> *v-car-garage-current* draft-id))
+          (v-car-garage-finish!))
+         ((= *v-car-garage-selection* (+ parameters 1)) (v-car-garage-finish!))
+         ((= *v-car-garage-selection* (+ parameters 2)) (v-car-garage-defaults!))))))
+  (cpad-clear! 0 up down left right square x circle triangle l1 r1)
+  (none))
+
+
+(defun v-car-garage-label ((font font-context) (text string) (x int) (y int)
+                            (width int) (color font-color) (scale float) (center? symbol))
+  (set-origin! font x y)
+  (set-width! font width)
+  (set-height! font 24)
+  (set-scale! font scale)
+  (set-color! font color)
+  (set-flags! font (if center?
+                      (font-flags shadow kerning large middle)
+                      (font-flags shadow kerning large)))
+  ;; Encode raw labels once. Formatting them with ~A would insert printed-string quotes.
+  (pc-encode-utf8-string text *pc-encoded-temp-string*)
+  (print-game-text *pc-encoded-temp-string* font #f 44 (bucket-id hud-draw-hud-alpha))
+  (none))
+
+
+
+
+(defun v-car-garage-format-value ((row int) (draft? symbol))
+  ;; Lowercase f supports explicit precision; uppercase F always pads to four decimals.
+  ;; Only the displayed string is rounded, never the applied or draft profile.
+  (format (clear *temp-string*)
+    (case *v-car-garage-page*
+      ((0) (if (= row 5) "~0,,3f m" "~0,,3f"))
+      ((1) (cond ((< row 5) "~0,,0f") ((= row 5) "~0,,3f") (else "~0,,2f")))
+      ((3) (cond ((< row 2) "~0,,0f PSI") ((< row 4) "~0,,1f deg") (else "~0,,2f deg")))
+      ((4) (cond ((< row 5) "~0,,3f") ((< row 7) "~0,,0f RPM") (else "~0,,0f%")))
+      ((5) (if (zero? row) "~0,,3f" "~0,,3f s"))
+      (else (case row ((0) "~0,,1f%") ((3 4) "~0,,0f") (else "~0,,0f%"))))
+    (v-car-garage-value row draft?))
+  *temp-string*)
+
+(defun v-car-garage-info-paragraph ((font font-context) (text string) (y int))
+  ;; Wrap a mutable copy, preserving the source wording and literal strings.
+  (format (clear *temp-string*) "~S" text)
+  (string-word-wrap *temp-string* 52)
+  (set-origin! font 58 y)
+  (set-width! font 396)
+  (set-height! font 104)
+  (set-scale! font 0.28)
+  (set-color! font (font-color white))
+  (set-flags! font (font-flags shadow kerning large))
+  (pc-encode-utf8-string *temp-string* *pc-encoded-temp-string*)
+  (print-game-text *pc-encoded-temp-string* font #f 44 (bucket-id hud-draw-hud-alpha))
+  (none))
+
+(defun v-car-garage-draw-info! ()
+  (let ((font (new 'stack 'font-context *font-default-matrix* 0 0 0.0
+                 (font-color default) (font-flags shadow kerning)))
+        (rear? (= *v-car-garage-selection* 1))
+        (compression? (= *v-car-garage-selection* 2)))
+    (with-dma-buffer-add-bucket ((buf (-> *display* frames (-> *display* on-screen) global-buf))
+                               (bucket-id hud-draw-hud-alpha))
+      (draw-sprite2d-xy buf 40 32 432 366
+        (new 'static 'rgba :r 12 :g 20 :b 24 :a 120) #x3fffff))
+    (v-car-garage-label font (cond (compression? "FRONT COMPRESSION DAMPING")
+            (rear? "REAR SPRING") (else "FRONT SPRING"))
+      58 48 396 (font-color cyan) 0.32 #f)
+    (v-car-garage-info-paragraph font
+      (if compression?
+          "Controls how quickly the front suspension compresses when hitting bumps, braking, or shifting weight forward. It affects compression speed, not spring stiffness or available suspension travel."
+      (if rear?
+          "Adjusts how the back of a car supports weight, handles body roll, and maintains tire grip during acceleration, braking, and cornering."
+          "Adjusts how your car supports weight, manages body motion, and balances grip between the front and rear axles.") )
+      86)
+    ;; Allocate extra vertical space for the longer rear and compression explanations.
+    (v-car-garage-label font (if compression? "HIGH COMPRESSION DAMPING:"
+          (if rear? "STIFFER REAR SPRINGS:" "STIFFER FRONT SPRINGS:"))
+      58 (if compression? 166 (if rear? 142 158)) 396 (font-color cyan) 0.28 #f)
+    (v-car-garage-info-paragraph font
+      (if compression?
+          "Restricts how quickly the front suspension compresses. Excessive damping transfers bumps and impacts into the chassis, making the ride harsh and potentially reducing front tire grip on uneven terrain."
+      (if rear?
+          "Reduces rear body roll and keeps the back of the car from sitting down under acceleration. They can make the rear tires lose grip more easily, particularly over bumps or when the rear springs are much stiffer relative to the front."
+          "Reduce body roll and dive under braking.") )
+      (if compression? 190 (if rear? 166 184)))
+    (v-car-garage-label font (if compression? "LOW COMPRESSION DAMPING:"
+          (if rear? "SOFTER REAR SPRINGS:" "SOFTER FRONT SPRINGS:"))
+      58 (if compression? 278 (if rear? 268 224)) 396 (font-color cyan) 0.28 #f)
+    (v-car-garage-info-paragraph font
+      (if compression?
+          "Allows the front suspension to compress more quickly. Too little damping can cause excessive nose dive under braking and make the vehicle feel difficult to control."
+      (if rear?
+          "Helps the rear tires stay planted over bumps for better traction. However, when paired with much stiffer front springs, the front tires may lose grip first during cornering."
+          "Allow more travel and stored energy, keeping front tires planted over bumps and speeding up rearward weight transfer on acceleration.") )
+      (if compression? 302 (if rear? 294 250)))
+    (v-car-garage-label font "<PAD_SQUARE> Close Info     <PAD_CIRCLE> Back"
+      58 376 396 (font-color white) 0.26 #f))
+  (none))
+
+(defun v-car-garage-preset-description ((selection int))
+  (case selection
+    ((0) "Desert & Rough Terrain") ((1) "Balanced Performance")
+    ((2) "Reduced Skidding & Improved Control") ((3) "Lively, Controllable Slides")
+    ((4) "Saved Player Configuration")
+    ((5) "Save APPLIED values. Draft previews are not saved.")
+    ((6) "Edit Draft; Apply, then Save Custom to retain edits.")
+    ((7) "Reload the last saved Custom into Draft.")
+    ((8) "Apply Draft to the selected player vehicle.")
+    ((9) "Discard Draft and return to driving.")
+    (else "Load stock defaults into Draft; Custom is preserved.")))
+
+(defun v-car-garage-title ((category string))
+  (format (clear *temp-string*) "~S GARAGE V2 - ~S" (-> *v-car-garage-current* label) category)
+  *temp-string*)
+
+(defun v-car-garage-draw-presets! ()
+  (let ((font (new 'stack 'font-context *font-default-matrix* 0 0 0.0
+                 (font-color default) (font-flags shadow kerning)))
+        (selection *v-car-garage-selection*))
+    (with-dma-buffer-add-bucket ((buf (-> *display* frames (-> *display* on-screen) global-buf))
+                               (bucket-id hud-draw-hud-alpha))
+      (draw-sprite2d-xy buf 40 32 432 366
+        (new 'static 'rgba :r 12 :g 20 :b 24 :a 120) #x3fffff)
+      (cond
+        ((< selection 5)
+         (draw-sprite2d-xy buf 48 (+ 114 (* selection 23)) 416 23
+           (new 'static 'rgba :r 8 :g 58 :b 68 :a 88) #x3fffff))
+        ((< selection 8)
+         (draw-sprite2d-xy buf (+ 52 (* (- selection 5) 138)) 239 132 24
+           (new 'static 'rgba :r 8 :g 58 :b 68 :a 88) #x3fffff))
+        (else
+         (draw-sprite2d-xy buf (+ 52 (* (- selection 8) 138)) 282 132 24
+           (new 'static 'rgba :r 8 :g 58 :b 68 :a 88) #x3fffff)))
+      (draw-sprite2d-xy buf 52 232 408 1
+        (new 'static 'rgba :r 48 :g 90 :b 96 :a 100) #x3fffff))
+    (v-car-garage-label font (v-car-garage-title "PRESETS") 54 45 404 (font-color cyan) 0.30 #f)
+    (format (clear *temp-string*) "Active: ~S" (v-car-garage-preset-name (-> *v-car-garage-current* active-id)))
+    (v-car-garage-label font *temp-string* 54 75 200 (font-color white) 0.25 #f)
+    (format (clear *temp-string*) "Draft: ~S" (v-car-garage-preset-name (-> *v-car-garage-current* draft-id)))
+    (v-car-garage-label font *temp-string* 270 75 188 (font-color yellow) 0.25 #f)
+    (v-car-garage-label font
+      (if (v-turtle-garage-profile-equal? (-> *v-car-garage-current* draft) (-> *v-car-garage-current* applied))
+          "Draft matches applied" "Unapplied changes - select Apply to activate")
+      54 96 404 (font-color yellow) 0.22 #f)
+    (dotimes (row 5)
+      (v-car-garage-label font (v-car-garage-preset-name row)
+        54 (+ 116 (* row 23)) 125
+        (if (= selection row) (font-color cyan) (font-color white)) 0.28 #f)
+      (v-car-garage-label font
+        (if (and (= row 4) (not (-> *v-car-garage-current* custom-saved?)))
+            "Not saved yet" (v-car-garage-preset-description row))
+        190 (+ 116 (* row 23)) 268 (font-color white) 0.24 #f))
+    (dotimes (action 3)
+      (v-car-garage-label font
+        (case action ((0) "Save Custom") ((1) "Edit Custom") (else "Reload Custom"))
+        (+ 52 (* action 138)) 241 132
+        (if (= selection (+ 5 action)) (font-color cyan) (font-color white)) 0.25 #t)
+      (v-car-garage-label font
+        (case action ((0) "Apply") ((1) "Cancel") (else "Restore Defaults"))
+        (+ 52 (* action 138)) 284 132
+        (if (= selection (+ 8 action)) (font-color cyan) (font-color white)) 0.26 #t))
+    (v-car-garage-label font
+      (cond
+        ((not (-> *v-car-garage-current* custom-saved?)) "Custom empty - session storage only")
+        ((v-turtle-garage-profile-equal? (-> *v-car-garage-current* draft) (-> *v-car-garage-current* custom))
+         "Custom saved - Draft matches saved slot (session only)")
+        (else "Draft differs from saved Custom (session only)"))
+      54 265 404 (font-color yellow) 0.21 #f)
+    (v-car-garage-label font (v-car-garage-preset-description selection)
+      54 317 404 (font-color cyan) 0.22 #f)
+    (v-car-garage-label font "<PAD_L1><PAD_R1> Category" 54 350 146 (font-color white) 0.23 #f)
+    (v-car-garage-label font "<PAD_DPAD_UP_DOWN> Navigate" 208 350 250 (font-color white) 0.23 #f)
+    (v-car-garage-label font "<PAD_X> Select / Apply" 54 376 146 (font-color white) 0.23 #f)
+    (v-car-garage-label font "<PAD_CIRCLE> Cancel / Back" 208 376 136 (font-color white) 0.23 #f)
+    (v-car-garage-label font "<PAD_SQUARE> Info" 346 376 112 (font-color white) 0.23 #f))
+  (none))
+
+(defun v-car-garage-draw-custom-confirm! ()
+  (let ((font (new 'stack 'font-context *font-default-matrix* 0 0 0.0
+                 (font-color default) (font-flags shadow kerning))))
+    (with-dma-buffer-add-bucket ((buf (-> *display* frames (-> *display* on-screen) global-buf))
+                               (bucket-id hud-draw-hud-alpha))
+      (draw-sprite2d-xy buf 40 32 432 366
+        (new 'static 'rgba :r 12 :g 20 :b 24 :a 120) #x3fffff))
+    (v-car-garage-label font "OVERWRITE SAVED CUSTOM?" 58 105 396 (font-color cyan) 0.30 #f)
+    (v-car-garage-info-paragraph font
+      "Replace the saved Custom with the currently APPLIED tuning. Uncommitted Draft changes are excluded. Custom storage lasts for this game session."
+      156)
+    (v-car-garage-label font "<PAD_X> Confirm     <PAD_CIRCLE> Keep Custom"
+      58 284 396 (font-color white) 0.26 #f))
+  (none))
+
+(defun v-car-garage-draw! ()
+  (when *v-car-garage-open?*
+    (if *v-car-garage-custom-confirm?*
+        (v-car-garage-draw-custom-confirm!)
+    (if *v-car-garage-info-open?*
+        (v-car-garage-draw-info!)
+    (if (= *v-car-garage-page* 6)
+        (v-car-garage-draw-presets!)
+    (let ((font (new 'stack 'font-context *font-default-matrix* 0 0 0.0
+                   (font-color default) (font-flags shadow kerning)))
+          (parameters (v-car-garage-parameter-count))
+          (label-x 54) (label-width 226)
+          (applied-x 284) (draft-x 380) (value-width 78)
+          (table-y 102) (row-height (if (= *v-car-garage-page* 4) 20 23)) (actions-y 284))
+      (with-dma-buffer-add-bucket ((buf (-> *display* frames (-> *display* on-screen) global-buf))
+                                 (bucket-id hud-draw-hud-alpha))
+        (draw-sprite2d-xy buf 40 32 432 366
+          (new 'static 'rgba :r 12 :g 20 :b 24 :a 120) #x3fffff)
+        (when (< *v-car-garage-selection* parameters)
+          (draw-sprite2d-xy buf 48 (+ table-y (* *v-car-garage-selection* row-height) -2)
+            416 row-height (new 'static 'rgba :r 8 :g 58 :b 68 :a 88) #x3fffff))
+        (draw-sprite2d-xy buf 52 274 408 1
+          (new 'static 'rgba :r 48 :g 90 :b 96 :a 100) #x3fffff)
+        (when (>= *v-car-garage-selection* parameters)
+          (draw-sprite2d-xy buf (+ 52 (* (- *v-car-garage-selection* parameters) 138))
+            (- actions-y 2) 132 24
+            (new 'static 'rgba :r 8 :g 58 :b 68 :a 88) #x3fffff)))
+      (v-car-garage-label font
+        (case *v-car-garage-page*
+          ((0) (v-car-garage-title "SUSPENSION"))
+          ((1) (v-car-garage-title "ENGINE"))
+          ((2) (v-car-garage-title "BRAKES"))
+          ((3) (v-car-garage-title "TIRES"))
+          ((4) (v-car-garage-title "TRANSMISSION"))
+          (else (v-car-garage-title "BOOST")))
+        label-x 45 404 (font-color cyan) 0.30 #f)
+      (v-car-garage-label font "Parameter" label-x 77 label-width (font-color white) 0.28 #f)
+      (v-car-garage-label font "Applied" applied-x 77 value-width (font-color white) 0.28 #t)
+      (v-car-garage-label font "Draft" draft-x 77 value-width (font-color yellow) 0.28 #t)
+      (dotimes (row parameters)
+        (let ((y (+ table-y (* row row-height)))
+              (name
+                (case *v-car-garage-page*
+                  ((0) (case row ((0) "Front Spring") ((1) "Rear Spring")
+                         ((2) "Front Compression Damping") ((3) "Rear Compression Damping")
+                         ((4) "Rebound Damping") (else "Ride Preload")))
+                  ((1) (case row ((0) "Rev Limiter (RPM)") ((1) "Idle (RPM)")
+                         ((2) "Peak Torque (RPM)") ((3) "Powerband (RPM)")
+                         ((4) "Engine Inertia") ((5) "Engine Drag") (else "Throttle Rate (/s)")))
+                  ((3) (case row ((0) "Front Tire Pressure") ((1) "Rear Tire Pressure")
+                         ((2) "Front Camber Offset") ((3) "Rear Camber Offset")
+                         ((4) "Front Toe") (else "Rear Toe")))
+                  ((4) (case row ((0) "Final Drive") ((1) "1st Gear") ((2) "2nd Gear")
+                         ((3) "3rd Gear") ((4) (if (= (-> *v-car-garage-current* vehicle) (vehicle-type-u8 v-scorpion)) "4th Gear (Hero)" "4th Gear")) ((5) "Upshift RPM")
+                         ((6) "Downshift RPM") (else "Shift Response")))
+                  ((5) (if (zero? row) "Boost Strength" "Boost Duration"))
+                  (else (case row ((0) "Front Bias") ((1) "Front Torque")
+                          ((2) "Rear Torque") ((3) "Pedal Curve")
+                          ((4) "ABS Level") (else "Handbrake"))))))
+          (v-car-garage-label font name label-x y label-width
+            (if (= row *v-car-garage-selection*) (font-color cyan) (font-color white)) 0.28 #f)
+          (v-car-garage-label font (v-car-garage-format-value row #f)
+            applied-x y value-width (font-color white) 0.28 #t)
+          (v-car-garage-label font (v-car-garage-format-value row #t)
+            draft-x y value-width (font-color yellow) 0.28 #t)))
+      (dotimes (action 3)
+        (v-car-garage-label font
+          (case action ((0) "Apply") ((1) "Cancel") (else "Restore Defaults"))
+          (+ 52 (* action 138)) actions-y 132
+          (if (= *v-car-garage-selection* (+ parameters action))
+              (font-color cyan) (font-color white)) 0.26 #t))
+      (when (= *v-car-garage-page* 2)
+        (v-car-garage-label font
+          (case *v-car-garage-selection*
+            ((3) "0 Progressive   1 Linear   2 Aggressive")
+            ((4) "0 Off   1 Low   2 Medium   3 High")
+            (else "Torque and handbrake: percent of stock."))
+          label-x 317 404 (font-color cyan) 0.24 #f))
+      (when (= *v-car-garage-page* 3)
+        (v-car-garage-label font "Camber: offset from stock. Positive toe: toe-in."
+          label-x 317 404 (font-color cyan) 0.24 #f))
+      (when (= *v-car-garage-page* 4)
+        (v-car-garage-label font "Shift settings: automatic only. Response changes dwell."
+          label-x 317 404 (font-color cyan) 0.23 #f))
+      ;; The font bank supports a vertical D-pad alias, but no left/right aliases.
+      ;; Compose the horizontal glyph from the same native D-pad parts and offsets.
+      (v-car-garage-label font "<PAD_L1><PAD_R1> Category"
+        54 350 146 (font-color white) 0.23 #f)
+      (v-car-garage-label font "<PAD_DPAD_UP_DOWN> Navigate"
+        208 350 126 (font-color white) 0.23 #f)
+      (v-car-garage-label font
+        "~Y~3L<PAD_PART_DPAD_L>~Z~22L~+17H~-13V<PAD_PART_DPAD_U>~Z~22L~+17H~+14V<PAD_PART_DPAD_D>~Z~3L~+32H<PAD_PART_DPAD_R>~Z~+56H Adjust"
+        346 350 112 (font-color white) 0.23 #f)
+      (v-car-garage-label font "<PAD_X> Select / Apply"
+        54 376 146 (font-color white) 0.23 #f)
+      (v-car-garage-label font "<PAD_CIRCLE> Cancel / Back"
+        208 376 136 (font-color white) 0.23 #f)
+      (v-car-garage-label font "<PAD_SQUARE> Info"
+        346 376 112 (font-color white) 0.23 #f))))))
+  (none))
+
 
 (defmacro when-not-drawn-decoration (&rest body)
   `(when (> (-> *display* real-clock integral-frame-counter) (-> *progress-state-pc* decoration-draw-time))

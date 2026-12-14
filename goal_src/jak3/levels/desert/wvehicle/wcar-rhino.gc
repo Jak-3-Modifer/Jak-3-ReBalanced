@@ -6,6 +6,7 @@
 ;; dgos: LPATK, LFACCAR, WASALL
 
 ;; DECOMP BEGINS
+(define *v-rhino-active-radar-equipped?* #f)
 
 (deftype v-rhino (wcar-base)
   ((jmod-axles     joint-mod-rotate-local  4 :inline)

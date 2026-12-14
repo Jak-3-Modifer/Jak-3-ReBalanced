@@ -975,6 +975,7 @@
               )
 
 (defbehavior deschase-artifact-init-by-other deschase-artifact ((arg0 vector))
+  (hero-active-radar-track! self 1)
   (set! (-> self level) (level-get *level* 'deschase))
   (set! (-> self root) (new 'process 'trsqv))
   (vector-copy! (-> self pos) arg0)

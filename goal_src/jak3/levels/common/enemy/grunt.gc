@@ -881,8 +881,65 @@
 
 (set! (-> *grunt-nav-enemy-info* fact-defaults) *fact-info-enemy-defaults*)
 
+;; Temporary, bounded hit diagnostics. No per-frame logging.
+(define *grunt-melee-diagnostic-count* 0)
+(format #t "[grunt-melee] diagnostic build loaded; nonlethal punch=10%, spin=5%~%")
+
+;; Short, non-ragdoll reaction only for surviving player punch/spin hits.
+;; Use this rig's landing/compression clip because it has no hit-anim.
+(defstate grunt-melee-flinch (grunt)
+  :event enemy-event-handler
+  :enter (behavior ()
+    ;; Calculate the same velocity the original knocked state would use.
+    ((method-of-type enemy knocked-handler) self (-> self root transv))
+    (when (<= *grunt-melee-diagnostic-count* 6)
+      (format #t "[grunt-melee] reduced ENTER ~A original-speed=~m scale=~f~%"
+              (-> self name) (vector-length (-> self root transv))
+              (if (logtest? (penetrate spin) (-> self incoming penetrate-using)) 0.05 0.10)))
+    (vector-float*! (-> self root transv) (-> self root transv)
+                   (if (logtest? (penetrate spin) (-> self incoming penetrate-using)) 0.05 0.10))
+    (when (<= *grunt-melee-diagnostic-count* 6)
+      (format #t "[grunt-melee] applied velocity=(~m ~m ~m)~%"
+              (-> self root transv x) (-> self root transv y) (-> self root transv z)))
+    (logclear! (-> self mask) (process-mask actor-pause))
+    (logclear! (-> self focus-status) (focus-status dangerous))
+    (play-damage-or-death-sound self 0)
+    (ja-channel-push! 1 (seconds 0.02))
+    (ja-no-eval :group! grunt-jump-land-ja :num! (identity 0.0) :frame-num 0.0))
+  :exit (behavior ()
+    (when (<= *grunt-melee-diagnostic-count* 6)
+      (format #t "[grunt-melee] reduced EXIT ~A velocity=(~m ~m ~m)~%"
+              (-> self name) (-> self root transv x) (-> self root transv y) (-> self root transv z)))
+    (when (and (> (-> self hit-points) 0.0)
+               (logtest? (-> self enemy-flags) (enemy-flag dangerous-backup)))
+      (logior! (-> self focus-status) (focus-status dangerous))))
+  :code (behavior ()
+    (suspend-for (seconds 0.1)
+      (ja :num! (seek! max 1.0)))
+    (go-hostile self))
+  :post nav-enemy-falling-post)
+
 (defmethod event-handler ((this grunt) (arg0 process) (arg1 int) (arg2 symbol) (arg3 event-message-block))
   "Commmon handler for events."
+  (when (or (= arg2 'hit) (= arg2 'hit-knocked) (= arg2 'hit-flinch))
+    (+! *grunt-melee-diagnostic-count* 1)
+    (when (<= *grunt-melee-diagnostic-count* 6)
+      (format #t "[grunt-melee] HIT ~A msg=~A hp=~f penetrate=#x~X player=~A fated=~D~%"
+              (-> this name) arg2 (-> this hit-points)
+              (the-as uint (-> this incoming penetrate-using))
+              (= (handle->process (-> this incoming attacker-handle)) *target*)
+              (-> this fated-time))))
+  (when (and (or (= arg2 'hit) (= arg2 'hit-knocked) (= arg2 'hit-flinch))
+             (> (-> this hit-points) 0.0)
+             (zero? (-> this fated-time))
+             *target*
+             (= (handle->process (-> this incoming attacker-handle)) *target*)
+             (logtest? (penetrate punch spin) (-> this incoming penetrate-using))
+             (not (logtest? (penetrate uppercut flop roll bonk dark-punch dark-smack dark-bomb)
+                            (-> this incoming penetrate-using))))
+    ;; Damage was already applied by enemy::event-handler. Do not repeat it,
+    ;; run freeze-hit-begin, or change attack IDs/vulnerability/penetration.
+    (go grunt-melee-flinch))
   (case arg2
     (('hit 'hit-knocked)
      (logclear! (-> this mask) (process-mask actor-pause))

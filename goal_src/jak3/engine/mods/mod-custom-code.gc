@@ -30,8 +30,8 @@
     (defconstant forest-world-orb-count 21)
     (defconstant mine-world-orb-count 57)
 
-    ;; Persistent Hero Mode Mine pickups. These use a dedicated save mask so
-    ;; they do not overlap the existing Desert, Volcano, Forest, or Temple sets.
+    ;; Persistent Hero Mode Mine pickups use bits 0..56 of this saved mask.
+    ;; Bits 57..63 are reserved for Hero Temple orb indices 63..69.
     (defun mine-world-orb-collected? ((index int))
       (logtest? (-> *game-info* mine-world-orbs-mask) (the-as uint64 (ash 1 index)))
       )
@@ -139,7 +139,11 @@
 
     (defun update-mine-world-orbs! ()
       (if (and (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
-               (= (level-status? *level* 'mine #f) 'active))
+               (task-node-closed? (game-task-node mine-explore-resolution))
+               ;; mine is the task group, not a streamed level/borrow alias.
+               (or (= (level-status? *level* 'minea #f) 'active)
+                   (= (level-status? *level* 'mineb #f) 'active)
+                   (= (level-status? *level* 'minec #f) 'active)))
           (when (not *mine-world-orb-manager*)
             (set! *mine-world-orb-manager*
                   (process-spawn mine-world-orb-manager
@@ -165,7 +169,7 @@
       (set-as-offset-from! (-> this sprites 0) (-> this icons 0 pos) -20 -39)
       (set! (-> this sprites 0 scale-x) 0.62)
       ;; Keep the counter compact inside the 4:3 HUD safe area.
-      (format (clear (-> this strings 0 text)) "~D out of 99" (-> this values 0 current))
+      (format (clear (-> this strings 0 text)) "~D left" (-> this values 0 current))
       (set-as-offset-from! (the-as hud-sprite (-> this strings 0 pos)) (-> this icons 0 pos) -24 -5)
       (when (not (paused?))
         (let ((spin (new 'stack-no-clear 'quaternion)))
@@ -376,14 +380,23 @@
       (none)
       )
 
+    (define-extern show-desert-orb-hunt-completion! (function none))
+
+    (defconstant desert-custom-orb-time-bonus (seconds 30))
+    (define *desert-custom-orb-positions* (new 'static 'inline-array vector 121))
+
     (defstate active (task-manager-desert-custom-orbs)
       :virtual #t
+      :trans (behavior () (hud-timer-handler self))
       :event (behavior ((proc process) (argc int) (message symbol) (block event-message-block))
         (case message
           (('register-custom-orb)
            (let ((orb-handle (the-as handle (-> block param 0)))
                  (location-index (the-as int (-> block param 1)))
                  )
+             (vector-copy! (-> *desert-custom-orb-positions* location-index)
+                           (the-as vector (-> block param 2)))
+             (set! (-> *desert-custom-orb-positions* location-index w) 1.0)
              (if (desert-custom-orb-collected? location-index)
                  (deactivate (handle->process orb-handle))
                  (when (< (-> self spawned) 121)
@@ -403,14 +416,12 @@
                      (when (not (desert-custom-orb-collected? location-index))
                        (mark-desert-custom-orb-collected! location-index)
                        (+! (-> self collected) 1)
+                       (+! (-> self time-limit) desert-custom-orb-time-bonus)
                        )
                      )
                    )
                  )
                (set! (-> *game-info* counter) (the float (- desert-custom-orb-mission-count (-> self collected))))
-              (when (>= (-> self collected) desert-custom-orb-mission-count)
-                (send-event self 'complete)
-                )
               )
              )
            )
@@ -436,6 +447,7 @@
             (suspend)
             )
           )
+        (set! (-> self time-limit) (-> self info time-limit))
         (set-time! (-> self start-time))
         (set! (-> self hud-counter)
               (ppointer->handle
@@ -454,18 +466,108 @@
         (spawn-printed-desert-orbs)
         (clear-spawn-skill-meters-owner!)
         (set! (-> *game-info* counter) (the float (- desert-custom-orb-mission-count (-> self collected))))
-        (when (>= (-> self collected) desert-custom-orb-mission-count)
-          (send-event self 'complete)
-          )
-        (until #f
+        (until (>= (-> self collected) desert-custom-orb-mission-count)
+          (when (and *target* (not (paused?)) (not (movie?)))
+            (dotimes (index 121)
+              (let ((pos (-> *desert-custom-orb-positions* index)))
+                (when (and (= (-> pos w) 1.0)
+                           (desert-custom-orb-collected? index)
+                           (< (vector-vector-distance-squared (target-pos 0) pos) (square (meters 150))))
+                  (add-debug-sphere #t (bucket-id debug) pos (meters 0.75) *color-green*)))))
           (suspend)
           )
+        (show-desert-orb-hunt-completion!)
+        (go-virtual complete)
         )
       )
+
+    ;; Use the New Secrets Available audio without its original message.
+    (define *world-orb-complete-audio*
+      (new 'static 'talker-speech-class
+           :name "powup029"
+           :channel (gui-channel alert)
+           :flags (talker-flags reduce-volume)
+           :speech #x88
+           :neg #xffff
+           :on-close #f
+           :camera #f))
+
+    (defun draw-world-orb-completion! ((remaining float))
+      (when (and (> remaining 0.0) (not (paused?)) (not (movie?)))
+        ;; Center within the same 4:3 safe text box as the built-in alerts.
+        (let ((font (new 'stack 'font-context *font-default-matrix* 36 110 0.0
+                         (font-color yellow) (font-flags shadow kerning middle large))))
+          (set-width! font 440)
+          (set-height! font 40)
+          (set-scale! font 0.55)
+          (print-game-text "All Orbs Collected" font #f 44 (bucket-id hud-draw-hud-alpha)))
+        (set! remaining (fmax 0.0 (- remaining (seconds-per-frame)))))
+      remaining)
+
+    (define *world-orb-completion-remaining* 0.0)
+
+    (defun show-world-orb-completion! ()
+      (set! *world-orb-completion-remaining* 5.0)
+      (when *target*
+        (talker-spawn-func *world-orb-complete-audio* *entity-pool*
+                           (target-pos 0) (the-as region #f)))
+      (none))
+
+    (defun show-desert-orb-hunt-completion! ()
+      (process-spawn-function
+          process
+          (lambda :behavior process ()
+            (talker-spawn-func *world-orb-complete-audio* *entity-pool*
+                               (target-pos 0) (the-as region #f))
+            (let ((remaining 5.0)
+                  (oracle-played? #f))
+              (while (> remaining 0.0)
+                (when (and (not oracle-played?) (<= remaining 4.0))
+                  (set! oracle-played? #t)
+                  (play-sound-file "sfx/orcale.flac"
+                                   (the int (* 30.0 (-> *setting-control* user-current dialog-volume)))))
+                (set! remaining (draw-world-orb-completion! remaining))
+                (suspend)))
+            (none))
+          :name "desert-orb-hunt-completion"
+          :to *active-pool*)
+      (none))
+
+    (defun temple-climb-world-orbs-complete? ()
+      (dotimes (index temple-climb-world-orb-count)
+        (unless (desert-custom-orb-collected? (+ temple-climb-world-orb-first-index index))
+          (return #f)))
+      #t)
 
     ;; These are the former custom-mission pickups located along the temple climb.
     ;; They are available whenever templex is loaded and retain their collected
     ;; state through the same save masks used by the custom orb hunt.
+    (define *temple-climb-orb-positions*
+      (new 'static 'inline-array vector 22
+        (new 'static 'vector :x (meters 4203.9824) :y (meters 12.3837) :z (meters 3793.8994) :w 1.0)
+        (new 'static 'vector :x (meters 4297.2456) :y (meters 13.7793) :z (meters 3835.0593) :w 1.0)
+        (new 'static 'vector :x (meters 4307.9946) :y (meters 83.5391) :z (meters 4276.1513) :w 1.0)
+        (new 'static 'vector :x (meters 4078.7238) :y (meters 137.2277) :z (meters 4173.1538) :w 1.0)
+        (new 'static 'vector :x (meters 4014.1600) :y (meters 159.0500) :z (meters 4211.7100) :w 1.0)
+        (new 'static 'vector :x (meters 4098.8847) :y (meters 173.8945) :z (meters 4314.0419) :w 1.0)
+        (new 'static 'vector :x (meters 4098.5556) :y (meters 178.1116) :z (meters 4303.1767) :w 1.0)
+        (new 'static 'vector :x (meters 4100.6474) :y (meters 174.3378) :z (meters 4289.0058) :w 1.0)
+        (new 'static 'vector :x (meters 4142.8959) :y (meters 140.8401) :z (meters 4235.3261) :w 1.0)
+        (new 'static 'vector :x (meters 4234.6928) :y (meters 110.8419) :z (meters 4228.7392) :w 1.0)
+        (new 'static 'vector :x (meters 4207.2490) :y (meters 140.6373) :z (meters 4236.2807) :w 1.0)
+        (new 'static 'vector :x (meters 4224.1191) :y (meters 168.5964) :z (meters 4134.0756) :w 1.0)
+        (new 'static 'vector :x (meters 4202.5869) :y (meters 186.5484) :z (meters 4172.2773) :w 1.0)
+        (new 'static 'vector :x (meters 4198.7285) :y (meters 209.3916) :z (meters 4080.3430) :w 1.0)
+        (new 'static 'vector :x (meters 4204.3642) :y (meters 209.4303) :z (meters 4093.5708) :w 1.0)
+        (new 'static 'vector :x (meters 4209.1274) :y (meters 211.3930) :z (meters 4165.1723) :w 1.0)
+        (new 'static 'vector :x (meters 4217.8315) :y (meters 228.6768) :z (meters 4154.9501) :w 1.0)
+        (new 'static 'vector :x (meters 4160.4804) :y (meters 244.7304) :z (meters 4183.3559) :w 1.0)
+        (new 'static 'vector :x (meters 4200.1884) :y (meters 244.4490) :z (meters 4097.3266) :w 1.0)
+        (new 'static 'vector :x (meters 4196.5468) :y (meters 280.0075) :z (meters 4087.8247) :w 1.0)
+        (new 'static 'vector :x (meters 4172.4912) :y (meters 264.6866) :z (meters 4088.8571) :w 1.0)
+        (new 'static 'vector :x (meters 4124.7001) :y (meters 287.7639) :z (meters 4113.7392) :w 1.0)
+        ))
+
     (deftype temple-climb-world-orb-manager (process)
       ((orbs handle 22))
       (:state-methods active)
@@ -479,28 +581,11 @@
           )
         (clear-spawn-skill-meters-owner!)
         (set-spawn-skill-meters-owner! self)
-        (spawn-skill-meters 4203.9824 12.3837 3793.8994 1.0 #t)
-        (spawn-skill-meters 4297.2456 13.7793 3835.0593 1.0 #t)
-        (spawn-skill-meters 4307.9946 83.5391 4276.1513 1.0 #t)
-        (spawn-skill-meters 4078.7238 137.2277 4173.1538 1.0 #t)
-        (spawn-skill-meters 4014.1600 159.0500 4211.7100 1.0 #t)
-        (spawn-skill-meters 4098.8847 173.8945 4314.0419 1.0 #t)
-        (spawn-skill-meters 4098.5556 178.1116 4303.1767 1.0 #t)
-        (spawn-skill-meters 4100.6474 174.3378 4289.0058 1.0 #t)
-        (spawn-skill-meters 4142.8959 140.8401 4235.3261 1.0 #t)
-        (spawn-skill-meters 4234.6928 110.8419 4228.7392 1.0 #t)
-        (spawn-skill-meters 4207.2490 140.6373 4236.2807 1.0 #t)
-        (spawn-skill-meters 4224.1191 168.5964 4134.0756 1.0 #t)
-        (spawn-skill-meters 4202.5869 186.5484 4172.2773 1.0 #t)
-        (spawn-skill-meters 4198.7285 209.3916 4080.3430 1.0 #t)
-        (spawn-skill-meters 4204.3642 209.4303 4093.5708 1.0 #t)
-        (spawn-skill-meters 4209.1274 211.3930 4165.1723 1.0 #t)
-        (spawn-skill-meters 4217.8315 228.6768 4154.9501 1.0 #t)
-        (spawn-skill-meters 4160.4804 244.7304 4183.3559 1.0 #t)
-        (spawn-skill-meters 4200.1884 244.4490 4097.3266 1.0 #t)
-        (spawn-skill-meters 4196.5468 280.0075 4087.8247 1.0 #t)
-        (spawn-skill-meters 4172.4912 264.6866 4088.8571 1.0 #t)
-        (spawn-skill-meters 4124.7001 287.7639 4113.7392 1.0 #t)
+        (dotimes (index temple-climb-world-orb-count)
+          (let ((pos (-> *temple-climb-orb-positions* index)))
+            (spawn-skill-meters (/ (-> pos x) (meters 1))
+                                (/ (-> pos y) (meters 1))
+                                (/ (-> pos z) (meters 1)) 1.0 #t)))
         (clear-spawn-skill-meters-owner!)
         )
       :event (behavior ((proc process) (argc int) (message symbol) (block event-message-block))
@@ -518,10 +603,12 @@
           (('notify)
            (when (= (-> block param 0) 'pickup)
              (dotimes (local-index temple-climb-world-orb-count)
-               (when (= proc (handle->process (-> self orbs local-index)))
-                 (mark-desert-custom-orb-collected! (+ temple-climb-world-orb-first-index local-index))
-                 )
-               )
+               (let ((save-index (+ temple-climb-world-orb-first-index local-index)))
+                 (when (and (= proc (handle->process (-> self orbs local-index)))
+                            (not (desert-custom-orb-collected? save-index)))
+                   (mark-desert-custom-orb-collected! save-index)
+                   (when (temple-climb-world-orbs-complete?)
+                     (show-world-orb-completion!)))))
              )
            )
           )
@@ -565,6 +652,8 @@
       (logior! (-> *game-info* custom-orbs-mask-2) (the-as uint64 (ash 1 index)))
       (none)
       )
+
+    (defconstant volcano-world-orb-mask (the-as uint64 (- (ash 1 volcano-world-orb-count) 1)))
 
     (deftype volcano-world-orb-manager (process)
       ((orbs handle 51))
@@ -647,8 +736,12 @@
           (('notify)
            (when (= (-> block param 0) 'pickup)
              (dotimes (local-index volcano-world-orb-count)
-               (when (= proc (handle->process (-> self orbs local-index)))
+               (when (and (= proc (handle->process (-> self orbs local-index)))
+                          (not (volcano-world-orb-collected? local-index)))
                  (mark-volcano-world-orb-collected! local-index)
+                 (when (= (logand (-> *game-info* custom-orbs-mask-2) volcano-world-orb-mask)
+                          volcano-world-orb-mask)
+                   (show-world-orb-completion!))
                  )
                )
              )
@@ -694,6 +787,8 @@
       (logior! (-> *game-info* custom-orbs-mask-3) (the-as uint64 (ash 1 index)))
       (none)
       )
+
+    (defconstant forest-world-orb-mask (the-as uint64 (- (ash 1 forest-world-orb-count) 1)))
 
     (deftype forest-world-orb-manager (process)
       ((orbs handle 21))
@@ -746,8 +841,12 @@
           (('notify)
            (when (= (-> block param 0) 'pickup)
              (dotimes (local-index forest-world-orb-count)
-               (when (= proc (handle->process (-> self orbs local-index)))
+               (when (and (= proc (handle->process (-> self orbs local-index)))
+                          (not (forest-world-orb-collected? local-index)))
                  (mark-forest-world-orb-collected! local-index)
+                 (when (= (logand (-> *game-info* custom-orbs-mask-3) forest-world-orb-mask)
+                          forest-world-orb-mask)
+                   (show-world-orb-completion!))
                  )
                )
              )
@@ -787,31 +886,55 @@
 
     ;; Hero Mode-only Temple pickups. Keep these save-bit assignments fixed:
     ;; local indices 0..42 use mask 3 bits 21..63 (after the Forest's 21 orbs),
-    ;; and indices 43..46 use mask 2 bits 51..54 (after the Volcano's 51 orbs).
+    ;; indices 43..55 use mask 2 bits 51..63 (after the Volcano's 51 orbs),
+    ;; indices 56..62 use mask 1 bits 57..63 (after the 121 Desert/climb orbs),
+    ;; indices 63..69 use mine-world-orbs-mask bits 57..63 (Mine uses 0..56),
+    ;; and indices 70..71 use saved game-items bits 32..33. No save layout changes.
     ;; Existing orb IDs and the timed Desert Orb Hunt remain unchanged.
-    (defconstant hero-temple-world-orb-count 47)
+    (defconstant hero-temple-world-orb-count 72)
+    (defconstant hero-temple-extra-orb-save-bit 57)
 
     (defun hero-temple-world-orb-collected? ((index int))
-      (if (< index 43)
-          (logtest? (-> *game-info* custom-orbs-mask-3)
-                    (the-as uint64 (ash 1 (+ index 21))))
-          (logtest? (-> *game-info* custom-orbs-mask-2)
-                    (the-as uint64 (ash 1 (+ (- index 43) 51))))
-          )
-      )
+      (cond
+        ((< index 43)
+         (logtest? (-> *game-info* custom-orbs-mask-3)
+                   (the-as uint64 (ash 1 (+ index 21)))))
+        ((< index 56)
+         (logtest? (-> *game-info* custom-orbs-mask-2)
+                   (the-as uint64 (ash 1 (+ (- index 43) 51)))))
+        ((< index 63)
+         (logtest? (-> *game-info* custom-orbs-mask-1)
+                   (the-as uint64 (ash 1 (+ (- index 56) 57)))))
+        ((< index 70)
+         (logtest? (-> *game-info* mine-world-orbs-mask)
+                   (the-as uint64 (ash 1 (+ hero-temple-extra-orb-save-bit (- index 63))))))
+        ((= index 70)
+         (logtest? (-> *game-info* items) (game-items hero-temple-orb-70)))
+        (else
+         (logtest? (-> *game-info* items) (game-items hero-temple-orb-71)))))
 
     (defun mark-hero-temple-world-orb-collected! ((index int))
-      (if (< index 43)
-          (logior! (-> *game-info* custom-orbs-mask-3)
-                   (the-as uint64 (ash 1 (+ index 21))))
-          (logior! (-> *game-info* custom-orbs-mask-2)
-                   (the-as uint64 (ash 1 (+ (- index 43) 51))))
-          )
-      (none)
-      )
+      (cond
+        ((< index 43)
+         (logior! (-> *game-info* custom-orbs-mask-3)
+                  (the-as uint64 (ash 1 (+ index 21)))))
+        ((< index 56)
+         (logior! (-> *game-info* custom-orbs-mask-2)
+                  (the-as uint64 (ash 1 (+ (- index 43) 51)))))
+        ((< index 63)
+         (logior! (-> *game-info* custom-orbs-mask-1)
+                  (the-as uint64 (ash 1 (+ (- index 56) 57)))))
+        ((< index 70)
+         (logior! (-> *game-info* mine-world-orbs-mask)
+                  (the-as uint64 (ash 1 (+ hero-temple-extra-orb-save-bit (- index 63))))))
+        ((= index 70)
+         (logior! (-> *game-info* items) (game-items hero-temple-orb-70)))
+        (else
+         (logior! (-> *game-info* items) (game-items hero-temple-orb-71))))
+      (none))
 
     (deftype hero-temple-world-orb-manager (process)
-      ((orbs handle 47))
+      ((orbs handle 72))
       (:state-methods active)
       )
 
@@ -870,6 +993,32 @@
         (spawn-skill-meters 4146.8486 44.8789 4438.6967 1.0 #t)
         (spawn-skill-meters 4117.5776 44.5470 4396.6464 1.0 #t)
         (spawn-skill-meters 4098.1586 58.1430 4313.9296 1.0 #t)
+        ;; Additional Hero Mode Temple placements, appended to preserve IDs.
+        (spawn-skill-meters 3902.3967 66.0948 4598.9248 1.0 #t)
+        (spawn-skill-meters 3905.4885 66.7798 4721.3237 1.0 #t)
+        (spawn-skill-meters 3950.7736 61.0347 4739.3344 1.0 #t)
+        (spawn-skill-meters 3966.8068 64.8660 4730.6459 1.0 #t)
+        (spawn-skill-meters 3914.4855 35.6919 4557.5961 1.0 #t)
+        (spawn-skill-meters 3959.2312 37.5494 4385.5659 1.0 #t)
+        (spawn-skill-meters 4007.4113 63.3125 4441.0546 1.0 #t)
+        (spawn-skill-meters 3925.9360 43.9265 4383.0517 1.0 #t)
+        (spawn-skill-meters 3916.2072 71.7768 4495.0615 1.0 #t)
+        (spawn-skill-meters 3872.4836 75.5135 4477.4155 1.0 #t)
+        (spawn-skill-meters 3856.0070 87.1090 4495.8911 1.0 #t)
+        (spawn-skill-meters 3838.2397 73.9768 4545.8422 1.0 #t)
+        (spawn-skill-meters 3849.5437 77.1173 4594.2333 1.0 #t)
+        (spawn-skill-meters 3874.6706 74.4710 4638.6733 1.0 #t)
+        (spawn-skill-meters 4026.6794 73.4557 4624.4257 1.0 #t)
+        (spawn-skill-meters 4020.2893 82.7277 4607.0654 1.0 #t)
+        (spawn-skill-meters 3870.9184 53.0049 4618.5830 1.0 #t)
+        (spawn-skill-meters 3905.1372 78.1620 4600.0551 1.0 #t)
+        (spawn-skill-meters 3973.8671 79.4713 4602.0083 1.0 #t)
+        (spawn-skill-meters 3974.4016 79.4434 4559.7128 1.0 #t)
+        (spawn-skill-meters 3974.9853 81.1489 4517.4672 1.0 #t)
+        (spawn-skill-meters 3904.7456 79.6608 4517.8041 1.0 #t)
+        (spawn-skill-meters 3903.4611 79.6997 4559.8295 1.0 #t)
+        (spawn-skill-meters 3954.0161 76.4691 4477.9008 1.0 #t)
+        (spawn-skill-meters 3935.2382 89.7708 4558.5781 1.0 #t)
         (clear-spawn-skill-meters-owner!)
         )
       :event (behavior ((proc process) (argc int) (message symbol) (block event-message-block))
@@ -929,6 +1078,12 @@
       (none)
       )
 
+
+    (define *desert-orb-hunt-returning-from-nest?* #f)
+
+    (defun desert-orb-hunt-player-in-nest? ()
+      (let ((inside (and *target* (level-get-target-inside *level*))))
+        (and inside (= (-> (the-as level inside) info taskname) 'nest))))
 
     (defun desert-custom-orbs-player-in-garage? ()
       ;; Use the same interior volume as wasdoors-point-inside?. The desert and
@@ -1007,13 +1162,29 @@
                    (fmax 0.0 (- *desert-artifact-hud-remaining* (seconds-per-frame))))))))
       (none))
 
+    (defun desert-race-active? ()
+      (let ((entry (-> *task-manager-engine* alive-list next0)))
+        (while (!= entry (-> *task-manager-engine* alive-list-end))
+          (let ((manager (the-as task-manager (-> (the-as connection entry) param1))))
+            (when (and manager (-> manager node-info) (-> manager state)
+                       (= (-> manager state name) 'active)
+                       (case (-> manager node-info task)
+                         (((game-task desert-course-race) (game-task desert-artifact-race-1)
+                           (game-task desert-artifact-race-2) (game-task desert-bbush-time-trial-1)
+                           (game-task desert-bbush-rally)) #t)
+                         (else #f)))
+              (return #t)))
+          (set! entry (-> entry next0))))
+      #f)
+
     (defun draw-death-counter! ()
       (when (and *display*
                  *target*
                  (logtest? (-> *game-info* secrets) (game-secrets statistics))
                  (not (focus-test? *target* gun))
                  (not (paused?))
-                 (not (movie?)))
+                 (not (movie?))
+                 (not (desert-race-active?)))
         (let ((font (new 'stack 'font-context *font-default-matrix* 500 18 0.0
                          (font-color default) (font-flags shadow kerning right large))))
           (set-width! font 150)
@@ -1024,7 +1195,62 @@
         )
       (none))
 
+    (define *arena-fight-1-dark-jak-hint-remaining* 0.0)
+    (define *arena-fight-1-dark-jak-hint-armed?* #f)
+
+    (defun arm-arena-fight-1-dark-jak-hint! ()
+      (set! *arena-fight-1-dark-jak-hint-armed?* #t)
+      (none))
+
+    (defun update-arena-fight-1-dark-jak-trigger! ()
+      (when *arena-fight-1-dark-jak-hint-armed?*
+        (cond
+          ((or (!= (level-status? *level* 'wasstadc #f) 'active)
+               (task-node-closed? (game-task-node arena-fight-1-resolution)))
+           (set! *arena-fight-1-dark-jak-hint-armed?* #f))
+          ((and *target* (not (focus-test? *target* dead teleporting)))
+           (let* ((bottom (static-vector-meters 2341.19 15.06 -414.40))
+                  (top (static-vector-meters 2341.79 46.40 -414.10))
+                  (axis (vector-! (new 'stack 'vector) top bottom))
+                  (delta (vector-! (new 'stack 'vector) (target-pos 0) bottom))
+                  (along (/ (vector-dot delta axis) (vector-dot axis axis))))
+             (when (and (>= along 0.0) (<= along 1.0))
+               (vector+float*! delta delta axis (- along))
+               (when (<= (vector-dot delta delta) (square (meters 3)))
+                 (set! *arena-fight-1-dark-jak-hint-armed?* #f)
+                 (set! *arena-fight-1-dark-jak-hint-remaining* 7.0)))))))
+      (none))
+
+    (defun draw-arena-fight-1-dark-jak-hint! ()
+      (when (and (> *arena-fight-1-dark-jak-hint-remaining* 0.0) (not (paused?)) (not (movie?)))
+        (let ((font (new 'stack 'font-context *font-default-matrix* 36 270 0.0
+                         (font-color yellow) (font-flags shadow kerning middle large))))
+          (set-width! font 440)
+          (set-height! font 32)
+          (set-scale! font 0.34)
+          (print-game-text
+            (if (> *arena-fight-1-dark-jak-hint-remaining* 3.5)
+                "Dark Jak is now immune to dark eco"
+                "and may buff your morph gun")
+            font #f 44 (bucket-id hud-draw-hud-alpha)))
+        (-! *arena-fight-1-dark-jak-hint-remaining* (seconds-per-frame)))
+      (none))
+
     (defun runs-every-frame ()
+      (update-arena-fight-1-dark-jak-trigger!)
+      (draw-arena-fight-1-dark-jak-hint!)
+      ;; Keep the guide drawing independent of the streamed Wasdoors manager.
+      ;; Recheck active levels each frame; retain no level/process pointers.
+      (when (and *target* *level*
+                 (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+                 (or (= (level-status? *level* 'wasdoors #f) 'active)
+                     (= (level-status? *level* 'desert #f) 'active)))
+        (let ((pos (new 'stack 'vector)))
+          (set! (-> pos x) (meters 2272.68))
+          (set! (-> pos y) (meters 32.34))
+          (set! (-> pos z) (meters 335.14))
+          (set! (-> pos w) 1.0)
+          (add-debug-sphere #t (bucket-id debug-no-zbuf1) pos (meters 5) *color-green*)))
       ;; Full armor is standard in Hero Mode, including existing saves. The
       ;; normal target update supplies its four +2 HP bonuses and model pieces.
       (when (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
@@ -1056,6 +1282,20 @@
       (update-forest-world-orbs!)
       (update-mine-world-orbs!)
       (update-hero-temple-world-orbs!)
+      (set! *world-orb-completion-remaining*
+            (draw-world-orb-completion! *world-orb-completion-remaining*))
+
+      (when (and *target* (= *master-mode* 'game)
+                 (not (focus-test? *target* teleporting)))
+        (if (desert-orb-hunt-player-in-nest?)
+            (when (and (not *desert-orb-hunt-returning-from-nest?*)
+                       (task-node-open? (game-task-node desert-bbush-custom-orbs-resolution))
+                       (not (task-node-closed? (game-task-node desert-bbush-custom-orbs-resolution))))
+              (let ((destination (get-continue-by-name *game-info* "desert-gd-start")))
+                (when destination
+                  (set! *desert-orb-hunt-returning-from-nest?* #t)
+                  (start 'play destination))))
+            (set! *desert-orb-hunt-returning-from-nest?* #f)))
 
       ;; This guard must live outside the desert mission manager because that
       ;; manager unloads during a garage or transport transition. Reopening the
@@ -1063,8 +1303,13 @@
       ;; custom orbs, and allows a fresh attempt when the player returns.
       (when (and (task-node-closed? (game-task-node desert-bbush-custom-orbs-introduction))
                  (not (task-node-closed? (game-task-node desert-bbush-custom-orbs-resolution)))
+                 (not *desert-orb-hunt-returning-from-nest?*)
                  (or (desert-custom-orbs-player-in-garage?)
-                     (and *target* (focus-test? *target* teleporting))
+                     (and *target* (focus-test? *target* teleporting)
+                          (not (desert-orb-hunt-player-in-nest?))
+                          (let ((point (-> *game-info* current-continue)))
+                            (or (not point)
+                                (!= (-> (lookup-level-info (-> point level)) taskname) 'nest))))
                      )
                  )
         (task-node-open! (game-task-node desert-bbush-custom-orbs-introduction) 'event)

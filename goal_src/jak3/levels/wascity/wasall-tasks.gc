@@ -474,11 +474,19 @@
     )
   ;; An index of -1 accepts the existing unlocked vehicle selection without
   ;; altering the garage's vehicle bitmask.
-  (when (!= (-> this info index) -1)
-    (let ((t1-0 (-> this info index)))
-      (set-setting! 'vehicles 'set (sar t1-0 32) t1-0)
-      )
-    )
+  (cond
+    ((and (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+          (= (-> this node-info)
+             (-> *game-info* sub-task-list (game-task-node desert-catch-lizards-restrict-to-snake))))
+     ;; -1 accepts any owned car, but a zero vehicles setting suppresses the
+     ;; parking-spot beacons. Supply an owned-only mask for this selection task.
+     (let ((owned (logand (-> *game-info* vehicles)
+                         (game-vehicles v-turtle v-snake v-scorpion v-toad
+                                        v-fox v-rhino v-mirage v-x-ride))))
+       (set-setting! 'vehicles 'set (sar owned 32) owned)))
+    ((!= (-> this info index) -1)
+     (let ((t1-0 (-> this info index)))
+       (set-setting! 'vehicles 'set (sar t1-0 32) t1-0))))
   (none)
   )
 

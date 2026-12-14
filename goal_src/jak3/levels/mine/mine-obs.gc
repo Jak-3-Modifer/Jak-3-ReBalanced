@@ -7,6 +7,341 @@
 
 ;; DECOMP BEGINS
 
+;; Hero Mode Mine A fixed-camera oval. Coordinates supplied in meters; the
+;; camera capture below is already in native GOAL units (4096 units/meter).
+;; An ellipse with its long axis parallel to the first edge pair is fitted
+;; through all four surveyed points, rather than treating them as a rectangle.
+(define *minea-camera-oval-center*
+  (new 'static 'vector :x (meters 239.113999) :y (meters 98.15)
+       :z (meters -14.61058) :w 1.0))
+(define *minea-camera-oval-axis*
+  (new 'static 'vector :x 0.98433834 :z 0.17628962))
+(define *minea-camera-oval-long-radius* (meters 15.382503))
+(define *minea-camera-oval-short-radius* (meters 11.481949))
+(define *minea-camera-oval-half-height* (meters 5))
+(define *minea-camera-oval-blend-time* (the-as uint (seconds 0.75)))
+(define *minea-camera-oval-pos*
+  (new 'static 'vector :x 855449.6250 :y 409598.6875 :z -125490.8671 :w 1.0))
+(define *minea-camera-oval-rot*
+  (new 'static 'matrix
+    :rvec (new 'static 'vector :x 0.6009 :z -0.7992)
+    :uvec (new 'static 'vector :x -0.1714 :y 0.9767 :z -0.1289)
+    :fvec (new 'static 'vector :x 0.7806 :y 0.2145 :z 0.5869)
+    :trans (new 'static 'vector :w 1.0)))
+
+(defun minea-camera-oval-inside? ((point vector))
+  (let* ((dx (- (-> point x) (-> *minea-camera-oval-center* x)))
+         (dz (- (-> point z) (-> *minea-camera-oval-center* z)))
+         (along (+ (* dx (-> *minea-camera-oval-axis* x))
+                   (* dz (-> *minea-camera-oval-axis* z))))
+         (across (- (* dz (-> *minea-camera-oval-axis* x))
+                    (* dx (-> *minea-camera-oval-axis* z)))))
+    (and (<= (+ (/ (square along) (square *minea-camera-oval-long-radius*))
+                (/ (square across) (square *minea-camera-oval-short-radius*))) 1.0)
+         (<= (fabs (- (-> point y) (-> *minea-camera-oval-center* y)))
+             *minea-camera-oval-half-height*))))
+
+(deftype minea-camera-oval (process)
+  ((inside? symbol)
+   (slave handle)
+   (saved-fov float))
+  (:state-methods active))
+
+(defun minea-camera-oval-enter! ((manager minea-camera-oval))
+  (when (and *camera* *camera-combiner*)
+    (let ((slave-pp (process-spawn camera-slave :init cam-slave-init cam-fixed #f
+                      :name "minea-oval-camera" :from *camera-dead-pool* :to *camera*)))
+      (when slave-pp
+        (let ((slave (the-as camera-slave (ppointer->process slave-pp)))
+              (settings (-> *camera* settings)))
+          (set! (-> manager saved-fov) (-> *camera-combiner* fov))
+          (vector-copy! (-> slave trans) *minea-camera-oval-pos*)
+          (vector-copy! (-> slave saved-pt) *minea-camera-oval-pos*)
+          (matrix-copy! (-> slave tracking inv-mat) *minea-camera-oval-rot*)
+          (set! (-> slave fov) (degrees 64.0))
+          ;; set-slave snapshots the outgoing view and retires its process.
+          ;; Do not deactivate that process before the combiner reads it.
+          (let ((old-interp (-> settings interp-time)))
+            (set! (-> settings interp-time) *minea-camera-oval-blend-time*)
+            (send-event *camera* 'set-slave slave)
+            (set! (-> settings interp-time) old-interp))
+          (set! (-> manager slave) (process->handle slave))))))
+  (none))
+
+(defun minea-camera-oval-exit! ((manager minea-camera-oval))
+  (let ((owned (handle->process (-> manager slave))))
+    ;; A cutscene or another camera may already have taken ownership. Never
+    ;; replace its camera while cleaning up this trigger.
+    (when (and owned *camera* (-> *camera* slave) (= owned (-> *camera* slave 0)))
+      (let* ((settings (-> *camera* settings))
+             (mode (if (-> settings cam-mode)
+                       (the-as object (-> settings cam-mode))
+                       (the-as object cam-free-floating)))
+             (slave-pp (process-spawn camera-slave :init cam-slave-init mode
+                         (entity-by-name (-> settings real-entity-name))
+                         :name "camera-slave" :from *camera-dead-pool* :to *camera*)))
+        (when slave-pp
+          (set! (-> (the-as camera-slave (ppointer->process slave-pp)) fov)
+                (-> manager saved-fov))
+          (let ((old-interp (-> settings interp-time)))
+            (set! (-> settings interp-time) *minea-camera-oval-blend-time*)
+            (send-event *camera* 'set-slave (ppointer->process slave-pp))
+            (set! (-> settings interp-time) old-interp))))))
+  (set! (-> manager slave) (the-as handle #f))
+  (none))
+
+(defstate active (minea-camera-oval)
+  :virtual #t
+  :exit (behavior () (minea-camera-oval-exit! self))
+  :trans (behavior ()
+    (let ((inside? (and *target*
+                       (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+                       (not (movie?))
+                       (not (focus-test? *target* dead teleporting))
+                       (minea-camera-oval-inside? (target-pos 0)))))
+      (cond ((and inside? (not (-> self inside?))) (minea-camera-oval-enter! self))
+            ((and (not inside?) (-> self inside?)) (minea-camera-oval-exit! self)))
+      (set! (-> self inside?) (if inside? #t #f))))
+  :code sleep-code)
+
+(defbehavior minea-camera-oval-init-by-other minea-camera-oval ()
+  (set! (-> self inside?) #f)
+  (set! (-> self slave) (the-as handle #f))
+  (go-virtual active))
+
+;; Model-free ledge: four native collision triangles, with no rendered art.
+(define *hero-mine-ledge-start*
+  (new 'static 'vector :x (meters -91.73) :y (meters -12.48)
+       :z (meters 94.42) :w 1.0))
+(define *hero-mine-ledge-end*
+  (new 'static 'vector :x (meters -97.29) :y (meters -12.39)
+       :z (meters 94.73) :w 1.0))
+(define *hero-mine-ledge-approach*
+  (new 'static 'vector :x (meters -94.02) :y (meters -12.57)
+       :z (meters 94.28) :w 1.0))
+(define *hero-mine-ledge-depth* (meters 2))
+(define *hero-mine-ledge-wall-height* (meters 2))
+;; Front triangles face the supplied approach side; top triangles face up.
+(define *hero-mine-ledge-indices* (new 'static 'array uint8 12 0 2 1 1 2 3 0 1 4 1 5 4))
+
+;; Only basic-object allocation passes the current process pointer to the
+;; native allocator. Keep raw vectors and the structure bone inline here;
+;; malloc 'process and new 'process 'bone use UNKNOWN_PP and are unsafe.
+(deftype mine-ledge-storage (basic)
+  ((vertices vector 12 :inline)
+   (bone bone :inline)))
+
+;; Unlike ordinary level-art meshes, these meshes and their vertices live on
+;; a movable process heap. Native primitive relocation only fixes cshape,
+;; and collide-mesh inherits object's no-op relocation. Fix the two owned
+;; pointers locally so heap compaction cannot leave stale collision data.
+(deftype mine-ledge-mesh (collide-mesh) ())
+
+(defmethod relocate ((this mine-ledge-mesh) (offset int))
+  (&+! (-> this vertex-data) offset)
+  this)
+
+(deftype mine-ledge-mesh-prim (collide-shape-prim-mesh) ())
+
+(defmethod relocate ((this mine-ledge-mesh-prim) (offset int))
+  (&+! (-> this mesh) offset)
+  (the-as mine-ledge-mesh-prim
+    ((method-of-type collide-shape-prim relocate) this offset)))
+
+(deftype mine-invisible-ledge (process-drawable)
+  ()
+  (:state-methods active))
+
+(defmethod deactivate ((this mine-invisible-ledge))
+  (when (and *target* (focus-test? *target* edge-grab)
+             (= (-> *edge-grab-info* actor-handle) (process->handle this)))
+    (send-event *target* 'change-state target-falling 'mine-invisible-ledge))
+  (call-parent-method this)
+  (none))
+
+(defstate active (mine-invisible-ledge)
+  :virtual #t
+  :code sleep-code)
+
+(defbehavior mine-invisible-ledge-init mine-invisible-ledge ()
+  (stack-size-set! (-> self main-thread) 512)
+  (set! (-> self draw) (the-as draw-control 0))
+  (set! (-> self path) (the-as path-control 0))
+  (set! (-> self sound) (the-as ambient-sound 0))
+  (let* ((shape (new 'process 'collide-shape self (collide-list-enum usually-hit-by-player)))
+         (storage (new 'process 'mine-ledge-storage))
+         ;; The native unpacker batches four vertices and prefetches four
+         ;; more: reserve eight vertices plus four padding vectors.
+         (vertices (-> storage vertices))
+         (away (new 'stack 'vector))
+         (edge (vector-! (new 'stack 'vector) *hero-mine-ledge-end* *hero-mine-ledge-start*))
+         (approach (new 'stack 'vector)))
+    (set! (-> self root) shape)
+    (dotimes (i 12) (set-vector! (-> vertices i) 0.0 0.0 0.0 1.0))
+    (vector-average! (-> shape trans) *hero-mine-ledge-start* *hero-mine-ledge-end*)
+    (set! (-> shape trans w) 1.0)
+    (quaternion-identity! (-> shape quat))
+    (vector-identity! (-> shape scale))
+    (vector-! approach *hero-mine-ledge-approach* (-> shape trans))
+    (set-vector! away (- (-> edge z)) 0.0 (-> edge x) 0.0)
+    (when (> (vector-dot away approach) 0.0)
+      (vector-float*! away away -1.0))
+    (vector-normalize! away *hero-mine-ledge-depth*)
+    (vector-! (-> vertices 0) *hero-mine-ledge-start* (-> shape trans))
+    (vector-! (-> vertices 1) *hero-mine-ledge-end* (-> shape trans))
+    (vector-copy! (-> vertices 2) (-> vertices 0))
+    (vector-copy! (-> vertices 3) (-> vertices 1))
+    (-! (-> vertices 2 y) *hero-mine-ledge-wall-height*)
+    (-! (-> vertices 3 y) *hero-mine-ledge-wall-height*)
+    (vector+! (-> vertices 4) (-> vertices 0) away)
+    (vector+! (-> vertices 5) (-> vertices 1) away)
+    (dotimes (i 6) (set! (-> vertices i w) 1.0))
+    ;; Foreground mesh probes require a transform node even without any art.
+    ;; Supply one real collision bone, never an absent skeleton/node pointer.
+    (set! (-> self node-list) ((method-of-type cspace-array new) 'process cspace-array 1))
+    (let ((bone (-> storage bone)))
+      (set! (-> self node-list data 0 bone) bone)
+      (matrix-identity! (-> bone transform))
+      (vector-copy! (-> bone transform trans) (-> shape trans))
+      (vector-identity! (-> bone scale)))
+    (let ((group (new 'process 'collide-shape-prim-group shape (the-as uint 4) 0)))
+      (set! (-> shape total-prims) (the-as uint 5))
+      (set! (-> shape root-prim) group)
+      (set! (-> group transform-index) 0)
+      (set! (-> group prim-core collide-as) (collide-spec obstacle pusher))
+      (set! (-> group prim-core collide-with) (collide-spec jak player-list))
+      (set! (-> group prim-core action) (collide-action solid rideable check-edge))
+      (set-vector! (-> group local-sphere) 0.0 0.0 0.0 (meters 5))
+      ;; Allocate the four primitives contiguously before allocating meshes.
+      (dotimes (i 4)
+        (let ((prim (new 'process 'mine-ledge-mesh-prim shape (the-as uint i) (the-as uint i))))
+          (set! (-> prim transform-index) 0)
+          (set! (-> prim prim-core collide-as) (collide-spec obstacle pusher))
+          (set! (-> prim prim-core collide-with) (collide-spec jak player-list))
+          (set! (-> prim prim-core action) (collide-action solid rideable check-edge))
+          (set-vector! (-> prim local-sphere) 0.0 0.0 0.0 (meters 5))))
+      (dotimes (i 4)
+        (let ((prim (the-as collide-shape-prim-mesh (-> group child i)))
+              (mesh (new 'process 'mine-ledge-mesh)))
+          (set! (-> mesh joint-id) 0)
+          (set! (-> mesh num-tris) (the-as uint 1))
+          (set! (-> mesh num-verts) (the-as uint 8))
+          (set! (-> mesh vertex-data) vertices)
+          (dotimes (j 3)
+            (set! (-> mesh tris 0 vertex-index j) (-> *hero-mine-ledge-indices* (+ (* i 3) j))))
+          (set! (-> mesh tris 0 pat)
+                (if (< i 2)
+                    (new 'static 'pat-surface :mode (pat-mode wall) :material (pat-material stone) :nogrind 1)
+                    (new 'static 'pat-surface :mode (pat-mode ground) :material (pat-material stone) :nogrind 1)))
+          (set! (-> prim mesh) mesh)))
+      (set! (-> shape backup-collide-as) (-> group prim-core collide-as))
+      (set! (-> shape backup-collide-with) (-> group prim-core collide-with))
+      (set! (-> shape nav-radius) (meters 5)))
+    (update-transforms shape))
+  (go-virtual active))
+
+(define *hero-mine-fast-travel-position*
+  (new 'static 'vector :x (meters 37.55) :y (meters 119.99)
+       :z (meters -17.21) :w 1.0))
+(define *hero-mine-fast-travel-radius* (meters 4))
+
+(deftype hero-mine-fast-travel (process)
+  ((menu-open? symbol))
+  (:state-methods active))
+
+(defun hero-mine-fast-travel-close! ((manager hero-mine-fast-travel))
+  (when (-> manager menu-open?)
+    (set! (-> manager menu-open?) #f)
+    (set! *popup-menu-open* #f)
+    (when (= *master-mode* 'menu) (set-master-mode 'game)))
+  (none))
+
+(defmethod deactivate ((this hero-mine-fast-travel))
+  (hero-mine-fast-travel-close! this)
+  (call-parent-method this)
+  (none))
+
+(defun hero-mine-fast-travel-draw ((menu? symbol))
+  ;; Native 512x448 HUD coordinates keep the text within 4:3 safe bounds.
+  (let ((font (new 'stack 'font-context *font-default-matrix* 48 310 0.0
+                   (font-color white) (font-flags shadow kerning large middle))))
+    (set-width! font 416)
+    (set-height! font 90)
+    (set-scale! font 0.7)
+    (when menu? (set-origin! font 48 180))
+    (pc-encode-utf8-string
+      (if menu? "Mountain Temple" "Fast Travel: <PAD_TRIANGLE>")
+      *pc-encoded-temp-string*)
+    (print-game-text *pc-encoded-temp-string* font #f 44 (bucket-id hud-draw-hud-alpha))
+    (when menu?
+      (set-origin! font 48 230)
+      (set-scale! font 0.55)
+      (pc-encode-utf8-string "<PAD_X> Travel   <PAD_TRIANGLE> Exit" *pc-encoded-temp-string*)
+      (print-game-text *pc-encoded-temp-string* font #f 44 (bucket-id hud-draw-hud-alpha))))
+  (none))
+
+(defstate active (hero-mine-fast-travel)
+  :virtual #t
+  :exit (behavior () (hero-mine-fast-travel-close! self))
+  :trans (behavior ()
+    (let ((near? (and *target*
+                     (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+                     (not (movie?))
+                     (not (focus-test? *target* dead teleporting pilot-riding))
+                     (<= (vector-vector-distance-squared (target-pos 0)
+                            *hero-mine-fast-travel-position*)
+                         (square *hero-mine-fast-travel-radius*)))))
+      (cond
+        ((-> self menu-open?)
+         (cond
+           ((or (not near?) (!= *master-mode* 'menu) (not *popup-menu-open*))
+            (hero-mine-fast-travel-close! self))
+           ((cpad-pressed? 0 triangle)
+            (cpad-clear! 0 triangle)
+            (hero-mine-fast-travel-close! self))
+           ((cpad-pressed? 0 x)
+            (cpad-clear! 0 x)
+            (let ((destination (get-continue-by-name *game-info* "templex-warp")))
+              (when destination
+                (hero-mine-fast-travel-close! self)
+                (start 'play destination))))
+           (else (hero-mine-fast-travel-draw #t))))
+        ((and near? (= *master-mode* 'game) (not (paused?))
+              (not *popup-menu-open*)
+              (can-display-query? self "mine-fast-travel" -99.0))
+         (hero-mine-fast-travel-draw #f)
+         (when (cpad-pressed? 0 triangle)
+           (cpad-clear! 0 triangle)
+           (set! (-> self menu-open?) #t)
+           (set! *popup-menu-open* #t)
+           (set-master-mode 'menu))))))
+  :code sleep-code)
+
+(defbehavior hero-mine-fast-travel-init hero-mine-fast-travel ()
+  (set! (-> self menu-open?) #f)
+  ;; Keep the owner running to handle input and cleanup while gameplay pauses.
+  (process-mask-clear! (-> self mask) menu pause)
+  (go-virtual active))
+
+(defun minea-camera-oval-activate ((lev level))
+  ;; Reactivation/save reload must not create multiple camera managers.
+  (kill-by-type minea-camera-oval *active-pool*)
+  (kill-by-type mine-invisible-ledge *active-pool*)
+  (kill-by-type hero-mine-fast-travel *active-pool*)
+  (when (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+    (process-spawn minea-camera-oval :name "minea-camera-oval" :to *entity-pool*)
+    (process-spawn mine-invisible-ledge :init mine-invisible-ledge-init
+      :name "mine-invisible-ledge" :to *entity-pool*)
+    (process-spawn hero-mine-fast-travel :init hero-mine-fast-travel-init
+      :name "hero-mine-fast-travel" :to *entity-pool*))
+  (none))
+
+(defun minea-camera-oval-deactivate ((lev level))
+  (kill-by-type hero-mine-fast-travel *active-pool*)
+  (kill-by-type mine-invisible-ledge *active-pool*)
+  (kill-by-type minea-camera-oval *active-pool*)
+  (none))
+
 (define-extern *mineb-light-freeze-deaths* int)
 (define-extern *mineb-light-freeze-hint-pending?* symbol)
 (define-extern *mineb-light-freeze-hint-remaining* float)
@@ -306,22 +641,36 @@
   (none)
   )
 
+;; GOAL angles use 65536 units per revolution (six degrees per beam hit).
+(define *hero-mine-engine-blue-wheel-step* (* 65536.0 (/ 6.0 360.0)))
+
 (defbehavior min-rat-engine-handler min-rat-engine ((arg0 process) (arg1 int) (arg2 symbol) (arg3 event-message-block))
   (case arg2
     (('attack)
-     ;; Hero Mode only: Arc Wielder fire on engine 7 powers each linked moving
-     ;; platform for two seconds.  The engine remains an ordinary prop in
-     ;; normal mode and ignores all other weapons.
+     ;; Hero Mode: engine 7 powers moving platforms for two seconds; engine
+     ;; 8 powers rotating platforms for four seconds after the latest hit.
      (when (and (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
-                (string= (-> self name) "min-rat-engine-7")
+                (or (string= (-> self name) "min-rat-engine-7")
+                    (string= (-> self name) "min-rat-engine-8"))
                 (type? arg0 gun-blue-shot-2)
                 )
+       ;; Rotate the existing wheel joint without engaging native momentum,
+       ;; wheel-loop audio, or running's permanent machinery triggers.
+       ;; Use the same signed angle wrap as min-rat-engine-method-28.
+       (set! (-> self wheel-angle)
+             (the float (sar (shl (the int (+ (-> self wheel-angle)
+                                              *hero-mine-engine-blue-wheel-step*)) 48) 48)))
        ;; Engine 7 owns the three Mine B moving platforms.  They are not
        ;; represented in its authored actor group, so address those level
        ;; entities directly instead of broadcasting to every moving platform.
-       (send-event (process-by-name "min-moving-plat-1" *active-pool*) 'hero-pulse)
-       (send-event (process-by-name "min-moving-plat-2" *active-pool*) 'hero-pulse)
-       (send-event (process-by-name "min-moving-plat-3" *active-pool*) 'hero-pulse)
+       (if (string= (-> self name) "min-rat-engine-8")
+           (begin
+             (send-event (process-by-ename "min-rotating-plat-1") 'hero-blue-power)
+             (send-event (process-by-ename "min-rotating-plat-2") 'hero-blue-power))
+           (begin
+             (send-event (process-by-name "min-moving-plat-1" *active-pool*) 'hero-pulse)
+             (send-event (process-by-name "min-moving-plat-2" *active-pool*) 'hero-pulse)
+             (send-event (process-by-name "min-moving-plat-3" *active-pool*) 'hero-pulse)))
        )
      )
     (('ridden)
@@ -797,17 +1146,25 @@
   (set! (-> this rat-count) (the-as uint 0))
   (set! (-> this ang-momentum) 0.0)
   (quaternion-copy! (-> this init-quat) (-> this root quat))
-  ;; Make only Hero Mode's seventh rat engine a valid Arc Wielder target.
+  ;; Make Hero Mode's seventh and eighth engines valid Arc Wielder targets.
   ;; The enemy mask exposes it to Gun Blue 2's target search, while retaining
   ;; the obstacle/camera collision behavior it already has.
   (when (and (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
-             (string= (-> this name) "min-rat-engine-7")
+             (or (string= (-> this name) "min-rat-engine-7")
+                 (string= (-> this name) "min-rat-engine-8"))
              )
     (logior! (-> this mask) (process-mask enemy))
     (logior! (-> (the-as collide-shape-prim-group (-> this root root-prim)) prim-core collide-as)
              (collide-spec enemy)
              )
     )
+  ;; Hide only these Hero Mode engine models. Keep the process, collision,
+  ;; skeleton updates, and authored machinery/event behavior intact.
+  (when (and (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+             (or (string= (-> this name) "min-rat-engine-11")
+                 (string= (-> this name) "min-rat-engine-22")
+                 (string= (-> this name) "min-rat-engine-25")))
+    (logior! (-> this draw status) (draw-control-status no-draw)))
   (go (method-of-object this inactive))
   )
 

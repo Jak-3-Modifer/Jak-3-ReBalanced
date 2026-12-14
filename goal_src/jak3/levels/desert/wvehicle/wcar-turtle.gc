@@ -61,6 +61,7 @@
         (dz (- (-> this root trans z) (-> *v-turtle-tuning-trigger-pos* z)))
         )
     (and *v-turtle-tuning-trigger-enabled?*
+         (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
          (= *master-mode* 'game)
          (not *popup-menu-open*)
          (not *progress-process*)

@@ -63,15 +63,6 @@
 ;; Desert Hover level rather than the shared desert vehicle level.
 (define *desert-hover-marauder-vehicle-level* (the-as symbol #f))
 
-;; After the final Beast ejects Jak, the Sand Shark cannot be boarded again
-;; until this mission is restarted. This is scoped by the mission flag above.
-(defmethod check-player-get-on ((this v-snake) (arg0 process-focusable))
-  (if *desert-hover-vehicle-locked-out*
-      #f
-      ((method-of-type vehicle check-player-get-on) this arg0)
-      )
-  )
-
 (defun desert-hover-refill-ammo! ()
   ;; A retry starts with every currently available gun at its normal maximum.
   (when *target*

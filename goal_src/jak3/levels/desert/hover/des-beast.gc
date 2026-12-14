@@ -27,7 +27,7 @@
 ;; For mission destroy metal head beasts, this is to keep the player out of the Sand Shark after the
 ;; final Beast's forced ejection. It is reset when the mission starts or
 ;; retries, so it cannot affect vehicle entry outside this mission.
-(define *desert-hover-vehicle-locked-out* (the-as object #f))
+(define-extern *desert-hover-vehicle-locked-out* object)
 
 (define *desert-hover-protected-car* (the-as handle #f))
 

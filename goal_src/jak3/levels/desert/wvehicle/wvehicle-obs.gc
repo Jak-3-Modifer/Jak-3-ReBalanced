@@ -809,6 +809,7 @@
 (defbehavior hero-artifact-pickup-init-by-other hero-artifact-pickup
   ((pos vector) (tier uint32) (owner-level level))
   (hero-artifact-pickup-setup! self pos tier owner-level)
+  (when (< tier 4) (hero-active-radar-track! self (+ (the int tier) 1)))
   (go-virtual idle)
   )
 
@@ -816,6 +817,7 @@
   ((pos vector) (tier uint32) (reward uint32) (owner-level level))
   (set! (-> self reward) reward)
   (hero-artifact-pickup-setup! self pos tier owner-level)
+  (when (< tier 4) (hero-active-radar-track! self (+ (the int tier) 1)))
   (go-virtual idle)
   )
 

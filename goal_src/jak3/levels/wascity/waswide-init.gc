@@ -93,6 +93,8 @@
   ;; Start the manager unconditionally.  WWD can activate before the loaded
   ;; save has restored the Hero Mode secret; the manager itself keeps the
   ;; feature disabled outside Hero Mode.
+  ;; The shared start also restores trading outposts after save-load teardown.
+  (set! *hero-fruit-shop-start-hook* hero-wascity-npc-shop-start)
   (hero-wascity-npc-shop-start)
   0
   (none)
@@ -100,6 +102,7 @@
 
 (defun waswide-deactivate ((arg0 level))
   (format 0 "waswide-deactivate~%")
+  (set! *hero-fruit-shop-start-hook* (the-as (function none) #f))
   (hero-wascity-npc-shop-stop)
   (set! (-> *traffic-info* ctywide-level) (the-as level #f))
   (set! *city-mode* #f)

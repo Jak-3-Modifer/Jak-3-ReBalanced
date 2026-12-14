@@ -8,6 +8,8 @@
 ;; DECOMP BEGINS
 
 (define *v-snake-loadout-menu-open?* #f)
+(define *v-snake-active-radar-equipped?* #f)
+(define *v-snake-loadout-menu-page* 0)
 (define *v-snake-loadout-menu-selection* 0)
 (define *v-snake-vehicle-toughness-equipped?* #f)
 (define *v-snake-turret-jammer-equipped?* #f)
@@ -37,12 +39,13 @@
     ((4) *v-snake-turret-jammer-equipped?*)
     ((5) *v-snake-camouflage-equipped?*)
     ((6) *v-snake-damage-shield-equipped?*)
+    ((7) *v-snake-active-radar-equipped?*)
     (else #f))
   )
 
 (defun v-snake-loadout-equipped-count ()
   (let ((count 0))
-    (dotimes (i 6)
+    (dotimes (i 7)
       (when (v-snake-loadout-equipped? (+ i 1)) (+! count 1)))
     count)
   )
@@ -52,6 +55,7 @@
   (let ((equipped? (v-snake-loadout-equipped? selection)))
     (cond
       ((zero? selection)
+       (set! *v-snake-active-radar-equipped?* #f)
        (set-v-snake-regenerative-armor-equipped! #f)
        (set-v-snake-emergency-repair-equipped! #f)
        (set! *v-snake-vehicle-toughness-equipped?* #f)
@@ -62,6 +66,7 @@
        (v-snake-end-damage-shield!))
       ((or equipped? (< (v-snake-loadout-equipped-count) 2))
        (case selection
+         ((7) (set! *v-snake-active-radar-equipped?* (not equipped?)))
          ((1) (set-v-snake-regenerative-armor-equipped! (not equipped?)))
          ((2) (set-v-snake-emergency-repair-equipped! (not equipped?)))
          ((3) (set! *v-snake-vehicle-toughness-equipped?* (not equipped?)))
@@ -78,6 +83,7 @@
   )
 
 (defun close-v-snake-loadout-menu ()
+  (set! *v-snake-loadout-menu-page* 0)
   (set-master-mode 'game)
   (set! *v-snake-loadout-menu-open?* #f)
   (set! *popup-menu-open* #f)
@@ -85,15 +91,8 @@
   )
 
 (defun open-v-snake-loadout-menu ()
-  (set! *v-snake-loadout-menu-selection*
-        (cond
-          (*v-snake-damage-shield-equipped?* 6)
-          (*v-snake-camouflage-equipped?* 5)
-          (*v-snake-turret-jammer-equipped?* 4)
-          (*v-snake-vehicle-toughness-equipped?* 3)
-          (*v-snake-emergency-repair-equipped?* 2)
-          (*v-snake-regenerative-armor-equipped?* 1)
-          (else 0)))
+  (set! *v-snake-loadout-menu-page* 0)
+  (set! *v-snake-loadout-menu-selection* 0)
   (set! *v-snake-loadout-menu-open?* #t)
   (set! *popup-menu-open* #t)
   (set-master-mode 'menu)
@@ -103,6 +102,17 @@
 
 (deftype v-snake (wcar-snake-base)
   ()
+  )
+
+;; The mission controls this flag, but the method must live with the vehicle
+;; type so its dispatch entry stays valid after DESHOVER unloads.
+(define *desert-hover-vehicle-locked-out* (the-as object #f))
+
+(defmethod check-player-get-on ((this v-snake) (arg0 process-focusable))
+  (if *desert-hover-vehicle-locked-out*
+      #f
+      ((method-of-type vehicle check-player-get-on) this arg0)
+      )
   )
 
 (defmethod deactivate ((this v-snake))

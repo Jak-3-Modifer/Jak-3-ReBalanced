@@ -2630,6 +2630,9 @@
                          )
                        )
                )
+         ;; A zero/negative group cancels the loop's decrement below and can
+         ;; allocate forever. Valid authored group sizes remain unchanged.
+         (set! sv-64 (max 1 sv-64))
          (set! (-> sv-56 pickup-spawn-amount) (the float sv-64))
          (set! sv-40 (process-spawn
                        eco-pill

@@ -1012,7 +1012,10 @@
          )
        )
       (('untrigger)
-       (go-virtual idle)
+       ;; Only the latched Hero puzzle vents ignore native steam shutoff.
+       (when (not (and (-> self hero-puzzle-open?)
+                       (logtest? (-> *game-info* secrets) (game-secrets hero-mode))))
+         (go-virtual idle))
        )
       (('active?)
        #t

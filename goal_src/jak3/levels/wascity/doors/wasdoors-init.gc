@@ -16,6 +16,7 @@
 (define-extern v-turtle-mass-inverter-unlocked? (function symbol))
 
 (define-extern *v-snake-loadout-menu-open?* symbol)
+(define-extern *v-snake-loadout-menu-page* int)
 (define-extern *v-snake-loadout-menu-selection* int)
 (define-extern *v-snake-vehicle-toughness-equipped?* symbol)
 (define-extern *v-snake-turret-jammer-equipped?* symbol)
@@ -25,6 +26,7 @@
 (define-extern *v-snake-damage-shield-equipped?* symbol)
 (define-extern v-snake-toggle-loadout! (function int none))
 (define-extern v-snake-loadout-equipped-count (function int))
+(define-extern v-snake-loadout-equipped? (function int symbol))
 (define-extern v-snake-end-camouflage! (function none))
 (define-extern v-snake-end-damage-shield! (function none))
 (define-extern set-v-snake-regenerative-armor-equipped! (function symbol none))
@@ -120,6 +122,20 @@
 ;; dgos: WSD
 
 ;; DECOMP BEGINS
+(define-extern *v-snake-active-radar-equipped?* symbol)
+(define-extern *v-rhino-active-radar-equipped?* symbol)
+
+(defun wasdoors-draw-active-radar-option ((selection int) (equipped? symbol))
+  (let ((font (new 'stack 'font-context *font-default-matrix* 56 290 0.0
+                   (font-color white) (font-flags shadow kerning large))))
+    (set-width! font 400) (set-height! font 30) (set-scale! font 0.45)
+    (when (= selection 5) (set! (-> font color) (font-color cyan)))
+    (pc-encode-utf8-string
+      (cond ((and (= selection 5) equipped?) "> Active Radar (Equipped)")
+            ((= selection 5) "> Active Radar") (equipped? "  Active Radar (Equipped)")
+            (else "  Active Radar")) *pc-encoded-temp-string*)
+    (print-game-text *pc-encoded-temp-string* font #f 44 (bucket-id hud-draw-hud-alpha)))
+  (none))
 
 (define *v-turtle-loadout-trigger-pos*
   (new 'static 'vector :x 9348997.12 :y 126648.32 :z 698982.4 :w 1.0)
@@ -719,7 +735,7 @@
   (none)
   )
 
-(defun wasdoors-draw-v-turtle-loadout-menu ()
+(defun legacy-wasdoors-draw-v-turtle-loadout-menu ()
   (let ((font (new 'stack 'font-context *font-default-matrix* 56 65 0.0
                    (font-color default)
                    (font-flags shadow kerning)
@@ -957,11 +973,19 @@
   (none)
   )
 
-(defun wasdoors-update-v-turtle-loadout-menu ()
+(defun wasdoors-draw-v-turtle-loadout-menu ()
+  (if (= *v-turtle-loadout-menu-page* 4)
+      (v-turtle-garage-draw!)
+      (legacy-wasdoors-draw-v-turtle-loadout-menu))
+  (none))
+
+(defun legacy-wasdoors-update-v-turtle-loadout-menu ()
   (wasdoors-draw-v-turtle-loadout-menu)
+  (when (= *v-turtle-loadout-menu-page* 2)
+    (wasdoors-draw-active-radar-option *v-turtle-loadout-menu-selection* (= *v-turtle-ability-loadout* 9)))
   (let ((last-selection (cond
                           ((= *v-turtle-loadout-menu-page* 0) 3)
-                          ((= *v-turtle-loadout-menu-page* 2) 4)
+                          ((= *v-turtle-loadout-menu-page* 2) 5)
                           ((= *v-turtle-loadout-menu-page* 3) 3)
                           ((= *v-turtle-loadout-menu-page* 4)
                            (- (v-turtle-tuning-category-count *v-turtle-tuning-category*) 1))
@@ -1029,7 +1053,7 @@
                            (case *v-turtle-ability-loadout*
                              ((3) 2)
                              ((6) 3)
-                             ((7) 4)
+                             ((7) 4) ((9) 5)
                              (else 0)
                              ))))
             ((3) (set! *v-turtle-loadout-menu-selection*
@@ -1062,7 +1086,7 @@
                   ((1) 2)
                   ((2) 3)
                   ((3) 6)
-                  (else 7)
+                  ((4) 7) (else 9)
                   )))
           )
          ((3)
@@ -1101,6 +1125,17 @@
     )
   (none)
   )
+
+(defun wasdoors-update-v-turtle-loadout-menu ()
+  (if (= *v-turtle-loadout-menu-page* 4)
+      (begin
+        (v-turtle-garage-draw!)
+        (v-turtle-garage-update!)
+        (when (not *v-turtle-garage-open?*)
+          (set! *v-turtle-loadout-menu-page* 0)
+          (set! *v-turtle-loadout-menu-selection* 3)))
+      (legacy-wasdoors-update-v-turtle-loadout-menu))
+  (none))
 
 (defun wasdoors-update-v-turtle-loadout-trigger ()
   ;; Faster Boost Cooldown cannot remain equipped before its Course Race reward.
@@ -1156,105 +1191,103 @@
   (none)
   )
 
+(defun wasdoors-v-snake-page-option ((page int) (row int))
+  (case page
+    ((2) (case row ((1) 3) ((2) 4) ((3) 1) ((4) 7) (else 0)))
+    ((3) (case row ((1) 6) ((2) 2) ((3) 5) (else 0)))
+    (else 0)))
+
 (defun wasdoors-draw-v-snake-loadout-menu ()
   (let ((font (new 'stack 'font-context *font-default-matrix* 56 65 0.0
-                   (font-color default)
-                   (font-flags shadow kerning)
-                   )))
-    (set! (-> font flags) (font-flags shadow kerning large))
-    (set-width! font 400)
-    (set-height! font 50)
+                   (font-color default) (font-flags shadow kerning))))
+    (set! (-> font flags) (font-flags shadow kerning middle middle-vert large))
+    (set-width! font 440)
+    (set-height! font 42)
     (set-scale! font 0.48)
     (set! (-> font color) (font-color cyan))
-    (format (clear *temp-string*) "Sand Shark Loadout")
+    (format (clear *temp-string*)
+            (case *v-snake-loadout-menu-page*
+              ((0) "Sand Shark Loadout") ((1) "Weapons")
+              ((2) "Abilities") (else "Defense")))
     (pc-encode-utf8-string *temp-string* *pc-encoded-temp-string*)
     (print-game-text *pc-encoded-temp-string* font #f 44 (bucket-id hud-draw-hud-alpha))
-
     (set-scale! font 0.3)
-    (wasdoors-draw-v-turtle-loadout-option-line
-      font
+    (wasdoors-draw-v-turtle-loadout-option-line font
       (case (v-snake-loadout-equipped-count)
-        ((0) "Equipped: 0/2")
-        ((1) "Equipped: 1/2")
-        (else "Equipped: 2/2 (Full)"))
-      100.0 #f #f)
+        ((0) "Equipped: 0/2") ((1) "Equipped: 1/2") (else "Equipped: 2/2 (Full)"))
+      96.0 #f #f)
     (set-scale! font 0.4)
-    (wasdoors-draw-v-turtle-loadout-option-line
-      font
-      (if (= *v-snake-loadout-menu-selection* 0) "> None" "  None")
-      130.0
-      (= *v-snake-loadout-menu-selection* 0)
-      (and (not *v-snake-regenerative-armor-equipped?*)
-           (not *v-snake-emergency-repair-equipped?*)
-           (not *v-snake-vehicle-toughness-equipped?*)
-           (not *v-snake-turret-jammer-equipped?*)
-           (not *v-snake-camouflage-equipped?*)
-           (not *v-snake-damage-shield-equipped?*))
-      )
-    (wasdoors-draw-v-turtle-loadout-option-line
-      font
-      (if (= *v-snake-loadout-menu-selection* 1) "> Regenerative Armor" "  Regenerative Armor")
-      160.0
-      (= *v-snake-loadout-menu-selection* 1)
-      *v-snake-regenerative-armor-equipped?*
-      )
-    (wasdoors-draw-v-turtle-loadout-option-line
-      font
-      (if (= *v-snake-loadout-menu-selection* 2) "> Emergency Repair" "  Emergency Repair")
-      190.0
-      (= *v-snake-loadout-menu-selection* 2)
-      *v-snake-emergency-repair-equipped?*
-      )
-    (wasdoors-draw-v-turtle-loadout-option-line
-      font
-      (if (= *v-snake-loadout-menu-selection* 3) "> Vehicle Toughness" "  Vehicle Toughness")
-      220.0
-      (= *v-snake-loadout-menu-selection* 3)
-      *v-snake-vehicle-toughness-equipped?*
-      )
-    (wasdoors-draw-v-turtle-loadout-option-line
-      font
-      (if (= *v-snake-loadout-menu-selection* 4) "> Turret Jammer" "  Turret Jammer")
-      250.0
-      (= *v-snake-loadout-menu-selection* 4)
-      *v-snake-turret-jammer-equipped?*
-      )
-    (wasdoors-draw-v-turtle-loadout-option-line
-      font
-      (if (= *v-snake-loadout-menu-selection* 5) "> Camouflage" "  Camouflage")
-      280.0
-      (= *v-snake-loadout-menu-selection* 5)
-      *v-snake-camouflage-equipped?*
-      )
-    (wasdoors-draw-v-turtle-loadout-option-line
-      font
-      (if (= *v-snake-loadout-menu-selection* 6) "> Damage Shield" "  Damage Shield")
-      310.0
-      (= *v-snake-loadout-menu-selection* 6)
-      *v-snake-damage-shield-equipped?*
-      )
+    (cond
+      ((= *v-snake-loadout-menu-page* 0)
+       (dotimes (row (if (= *v-snake-loadout-menu-page* 2) 4 3))
+         (wasdoors-draw-v-turtle-loadout-option-line font
+           (case row ((0) "Weapons") ((1) "Abilities") (else "Defense"))
+           (+ 135.0 (* (the float row) 50.0))
+           (= row *v-snake-loadout-menu-selection*) #f)))
+      ((= *v-snake-loadout-menu-page* 1)
+       ;; Snake has no alternate weapon loadout: show its actual stock guns.
+       (wasdoors-draw-v-turtle-loadout-option-line font "Stock Machine Guns"
+         135.0 #t #t))
+      (else
+       (dotimes (row (if (= *v-snake-loadout-menu-page* 2) 5 4))
+         (let ((option (wasdoors-v-snake-page-option *v-snake-loadout-menu-page* row)))
+           (wasdoors-draw-v-turtle-loadout-option-line font
+             (case option
+               ((1) "Regenerative Armor") ((2) "Emergency Repair")
+               ((3) "Vehicle Toughness") ((4) "Turret Jammer")
+               ((5) "Camouflage") ((6) "Damage Shield") ((7) "Active Radar") (else "None"))
+             (+ 130.0 (* (the float row) 40.0))
+             (= row *v-snake-loadout-menu-selection*)
+             (if (zero? row)
+                 (and (not (v-snake-loadout-equipped? (wasdoors-v-snake-page-option *v-snake-loadout-menu-page* 1)))
+                      (not (v-snake-loadout-equipped? (wasdoors-v-snake-page-option *v-snake-loadout-menu-page* 2)))
+                      (not (v-snake-loadout-equipped? (wasdoors-v-snake-page-option *v-snake-loadout-menu-page* 3)))
+                      (or (!= *v-snake-loadout-menu-page* 2) (not (v-snake-loadout-equipped? 7))))
+                 (v-snake-loadout-equipped? option)))))))
     (set-scale! font 0.3)
-    (wasdoors-draw-v-turtle-loadout-option-line
-      font
-      (cond
-        ((or *v-snake-camouflage-equipped?* *v-snake-damage-shield-equipped?*
-             *v-snake-emergency-repair-equipped?*)
-         "<PAD_DPAD_UP><PAD_DPAD_DOWN> Move   <PAD_DPAD_RIGHT> Activate")
-        (else "<PAD_DPAD_UP><PAD_DPAD_DOWN>  Move"))
-      370.0
-      #f
-      #f
-      )
-    (wasdoors-draw-v-turtle-loadout-option-line
-      font
-      "<PAD_X>  Toggle     <PAD_TRIANGLE>  Exit"
-      400.0
-      #f
-      #f
-      )
-    )
-  (none)
-  )
+    (wasdoors-draw-v-turtle-loadout-option-line font
+      (if (= *v-snake-loadout-menu-page* 0)
+          "<PAD_X> Select     <PAD_TRIANGLE> Exit"
+          "<PAD_X> Toggle     <PAD_CIRCLE> Back     <PAD_TRIANGLE> Exit")
+      345.0 #f #f)
+    (wasdoors-draw-v-turtle-loadout-option-line font
+      "<PAD_DPAD_UP><PAD_DPAD_DOWN> Move     Two upgrades maximum"
+      375.0 #f #f))
+  (none))
+
+(defun wasdoors-update-v-snake-loadout-menu ()
+  (wasdoors-draw-v-snake-loadout-menu)
+  (let ((last-row (case *v-snake-loadout-menu-page* ((0) 2) ((1) 0) ((2) 4) (else 3))))
+    (cond
+      ((cpad-pressed? 0 up down)
+       (set! *v-snake-loadout-menu-selection*
+             (mod (+ *v-snake-loadout-menu-selection*
+                     (if (cpad-pressed? 0 up) last-row 1)) (+ last-row 1)))
+       (sound-play "menu-pick"))
+      ((cpad-pressed? 0 x)
+       (case *v-snake-loadout-menu-page*
+         ((0)
+          (set! *v-snake-loadout-menu-page* (+ *v-snake-loadout-menu-selection* 1))
+          (set! *v-snake-loadout-menu-selection* 0))
+         ((2 3)
+          (if (zero? *v-snake-loadout-menu-selection*)
+              ;; None clears this category only, preserving the other page.
+              (dotimes (row 3)
+                (let ((option (wasdoors-v-snake-page-option *v-snake-loadout-menu-page* (+ row 1))))
+                  (when (v-snake-loadout-equipped? option) (v-snake-toggle-loadout! option))))
+              (v-snake-toggle-loadout!
+                (wasdoors-v-snake-page-option *v-snake-loadout-menu-page* *v-snake-loadout-menu-selection*)))))
+       (cpad-clear! 0 x)
+       (sound-play "menu-pick"))
+      ((cpad-pressed? 0 triangle) (close-v-snake-loadout-menu))
+      ((cpad-pressed? 0 circle)
+       (if (= *v-snake-loadout-menu-page* 0)
+           (close-v-snake-loadout-menu)
+           (begin
+             (set! *v-snake-loadout-menu-selection* (- *v-snake-loadout-menu-page* 1))
+             (set! *v-snake-loadout-menu-page* 0)
+             (sound-play "menu-pick"))))))
+  (none))
 
 (defun wasdoors-update-v-snake-loadout-trigger ()
   (cond
@@ -1264,6 +1297,7 @@
        )
      (set-v-snake-regenerative-armor-equipped! #f)
      (set-v-snake-emergency-repair-equipped! #f)
+     (set! *v-snake-active-radar-equipped?* #f)
      (set! *v-snake-vehicle-toughness-equipped?* #f)
      (set! *v-snake-turret-jammer-equipped?* #f)
      (set! *v-snake-camouflage-equipped?* #f)
@@ -1272,23 +1306,7 @@
      (v-snake-end-damage-shield!)
      )
     (*v-snake-loadout-menu-open?*
-     (wasdoors-draw-v-snake-loadout-menu)
-     (cond
-       ((cpad-pressed? 0 up down)
-        (set! *v-snake-loadout-menu-selection*
-              (mod (+ *v-snake-loadout-menu-selection*
-                      (if (cpad-pressed? 0 up) 6 1)) 7))
-        (sound-play "menu-pick")
-        )
-       ((cpad-pressed? 0 x)
-        (v-snake-toggle-loadout! *v-snake-loadout-menu-selection*)
-        (sound-play "menu-pick")
-        )
-       ((cpad-pressed? 0 triangle)
-        (close-v-snake-loadout-menu)
-        )
-       )
-     )
+     (wasdoors-update-v-snake-loadout-menu))
     ((and *target*
           (not (focus-test? *target* pilot-riding))
           (< (vector-vector-distance-squared
@@ -1398,10 +1416,12 @@
 
 (defun wasdoors-update-v-toad-loadout-menu ()
   (wasdoors-draw-v-toad-loadout-menu)
+  (when (= *v-toad-loadout-menu-page* 2)
+    (wasdoors-draw-active-radar-option *v-toad-loadout-menu-selection* (= *v-toad-ability-loadout* 9)))
   (let ((last-selection (case *v-toad-loadout-menu-page*
                           ((0) 2)
                           ((1) 1)
-                          ((2) 4)
+                          ((2) 5)
                           (else 3))))
     (cond
       ((cpad-pressed? 0 up)
@@ -1424,7 +1444,7 @@
                   ((1) (if (= *v-toad-weapon-loadout* 1) 1 0))
                   ((2) (if *v-toad-vehicle-toughness-equipped?*
                            1
-                           (case *v-toad-ability-loadout* ((3) 2) ((6) 3) ((7) 4) (else 0))))
+                           (case *v-toad-ability-loadout* ((3) 2) ((6) 3) ((7) 4) ((9) 5) (else 0))))
                   (else (case *v-toad-defense-loadout* ((4) 1) ((5) 2) ((8) 3) (else 0))))))
          ((1)
           (if (and (= *v-toad-loadout-menu-selection* 1)
@@ -1437,7 +1457,7 @@
               (sound-play "menu-back")
               (set-v-toad-ability-loadout!
                 (case *v-toad-loadout-menu-selection*
-                  ((0) 0) ((1) 2) ((2) 3) ((3) 6) (else 7)))))
+                  ((0) 0) ((1) 2) ((2) 3) ((3) 6) ((4) 7) (else 9)))))
          (else
           (set-v-toad-defense-loadout!
             (case *v-toad-loadout-menu-selection*
@@ -1534,7 +1554,9 @@
 
 (defun wasdoors-update-v-scorpion-loadout-menu ()
   (wasdoors-draw-v-scorpion-loadout-menu)
-  (let ((last-selection (case *v-scorpion-loadout-menu-page* ((0) 2) ((1) 1) ((2) 4) (else 3))))
+  (when (= *v-scorpion-loadout-menu-page* 2)
+    (wasdoors-draw-active-radar-option *v-scorpion-loadout-menu-selection* (= *v-scorpion-ability-loadout* 9)))
+  (let ((last-selection (case *v-scorpion-loadout-menu-page* ((0) 2) ((1) 1) ((2) 5) (else 3))))
     (cond
       ((cpad-pressed? 0 up)
        (dec! *v-scorpion-loadout-menu-selection*)
@@ -1550,7 +1572,7 @@
          ((0) (set! *v-scorpion-loadout-menu-page* (+ *v-scorpion-loadout-menu-selection* 1))
               (set! *v-scorpion-loadout-menu-selection* 0))
          ((1) (set-v-scorpion-active-loadout! *v-scorpion-loadout-menu-selection*))
-         ((2) (set-v-scorpion-ability-loadout! (case *v-scorpion-loadout-menu-selection* ((0) 0) ((1) 2) ((2) 3) ((3) 6) (else 7))))
+         ((2) (set-v-scorpion-ability-loadout! (case *v-scorpion-loadout-menu-selection* ((0) 0) ((1) 2) ((2) 3) ((3) 6) ((4) 7) (else 9))))
          (else (set-v-scorpion-defense-loadout! (case *v-scorpion-loadout-menu-selection* ((0) 0) ((1) 4) ((2) 5) (else 8))))))
       ((cpad-pressed? 0 triangle) (close-v-scorpion-loadout-menu))
       ((and (cpad-pressed? 0 circle) (!= *v-scorpion-loadout-menu-page* 0))
@@ -1631,7 +1653,9 @@
 
 (defun wasdoors-update-v-fox-loadout-menu ()
   (wasdoors-draw-v-fox-loadout-menu)
-  (let ((last-selection (case *v-fox-loadout-menu-page* ((0) 2) ((1) 1) ((2) 4) (else 3))))
+  (when (= *v-fox-loadout-menu-page* 2)
+    (wasdoors-draw-active-radar-option *v-fox-loadout-menu-selection* (= *v-fox-ability-loadout* 9)))
+  (let ((last-selection (case *v-fox-loadout-menu-page* ((0) 2) ((1) 1) ((2) 5) (else 3))))
     (cond
       ((cpad-pressed? 0 up)
        (dec! *v-fox-loadout-menu-selection*)
@@ -1647,7 +1671,7 @@
          ((0) (set! *v-fox-loadout-menu-page* (+ *v-fox-loadout-menu-selection* 1))
               (set! *v-fox-loadout-menu-selection* 0))
          ((1) (set-v-fox-active-loadout! *v-fox-loadout-menu-selection*))
-         ((2) (set-v-fox-ability-loadout! (case *v-fox-loadout-menu-selection* ((0) 0) ((1) 2) ((2) 3) ((3) 6) (else 7))))
+         ((2) (set-v-fox-ability-loadout! (case *v-fox-loadout-menu-selection* ((0) 0) ((1) 2) ((2) 3) ((3) 6) ((4) 7) (else 9))))
          (else (set-v-fox-defense-loadout! (case *v-fox-loadout-menu-selection* ((0) 0) ((1) 4) ((2) 5) (else 8))))))
       ((cpad-pressed? 0 triangle) (close-v-fox-loadout-menu))
       ((and (cpad-pressed? 0 circle) (!= *v-fox-loadout-menu-page* 0))
@@ -1683,7 +1707,7 @@
   (none))
 
 ;; Desert Mirage uses the same Hero Mode loadout categories as the Tough Puppy.
-(defun wasdoors-draw-v-mirage-loadout-menu ()
+(defun legacy-wasdoors-draw-v-mirage-loadout-menu ()
   (let ((font (new 'stack 'font-context *font-default-matrix* 56 65 0.0
                    (font-color default) (font-flags shadow kerning))))
     (set! (-> font flags) (font-flags shadow kerning middle middle-vert large))
@@ -1702,7 +1726,8 @@
       ((0)
        (wasdoors-draw-v-turtle-loadout-option-line font (if (= *v-mirage-loadout-menu-selection* 0) "> Weapons" "  Weapons") 150.0 (= *v-mirage-loadout-menu-selection* 0) #f)
        (wasdoors-draw-v-turtle-loadout-option-line font (if (= *v-mirage-loadout-menu-selection* 1) "> Abilities" "  Abilities") 205.0 (= *v-mirage-loadout-menu-selection* 1) #f)
-       (wasdoors-draw-v-turtle-loadout-option-line font (if (= *v-mirage-loadout-menu-selection* 2) "> Defense" "  Defense") 260.0 (= *v-mirage-loadout-menu-selection* 2) #f))
+       (wasdoors-draw-v-turtle-loadout-option-line font (if (= *v-mirage-loadout-menu-selection* 2) "> Defense" "  Defense") 260.0 (= *v-mirage-loadout-menu-selection* 2) #f)
+       (wasdoors-draw-v-turtle-loadout-option-line font (if (= *v-mirage-loadout-menu-selection* 3) "> Tuning" "  Tuning") 305.0 (= *v-mirage-loadout-menu-selection* 3) #f))
       ((1)
        (wasdoors-draw-v-turtle-loadout-option-line font (if (= *v-mirage-loadout-menu-selection* 0) "> None" "  None") 150.0 (= *v-mirage-loadout-menu-selection* 0) (= *v-mirage-weapon-loadout* 0))
        (wasdoors-draw-v-turtle-loadout-option-line font (if (= *v-mirage-loadout-menu-selection* 1) "> Mass Inverter" "  Mass Inverter") 205.0 (= *v-mirage-loadout-menu-selection* 1) (= *v-mirage-weapon-loadout* 1)))
@@ -1725,9 +1750,17 @@
       345.0 #f #f))
   (none))
 
-(defun wasdoors-update-v-mirage-loadout-menu ()
+(defun wasdoors-draw-v-mirage-loadout-menu ()
+  (if (= *v-mirage-loadout-menu-page* 4)
+      (v-mirage-garage-draw!)
+      (legacy-wasdoors-draw-v-mirage-loadout-menu))
+  (none))
+
+(defun legacy-wasdoors-update-v-mirage-loadout-menu ()
   (wasdoors-draw-v-mirage-loadout-menu)
-  (let ((last-selection (case *v-mirage-loadout-menu-page* ((0) 2) ((1) 1) ((2) 4) (else 3))))
+  (when (= *v-mirage-loadout-menu-page* 2)
+    (wasdoors-draw-active-radar-option *v-mirage-loadout-menu-selection* (= *v-mirage-ability-loadout* 9)))
+  (let ((last-selection (case *v-mirage-loadout-menu-page* ((0) 3) ((1) 1) ((2) 5) (else 3))))
     (cond
       ((cpad-pressed? 0 up)
        (dec! *v-mirage-loadout-menu-selection*)
@@ -1741,15 +1774,29 @@
        (sound-play "menu-pick")
        (case *v-mirage-loadout-menu-page*
          ((0) (set! *v-mirage-loadout-menu-page* (+ *v-mirage-loadout-menu-selection* 1))
-              (set! *v-mirage-loadout-menu-selection* 0))
+              (set! *v-mirage-loadout-menu-selection* 0)
+              (when (= *v-mirage-loadout-menu-page* 4)
+                (v-mirage-garage-open!)
+                (cpad-clear! 0 x)))
          ((1) (set-v-mirage-active-loadout! *v-mirage-loadout-menu-selection*))
-         ((2) (set-v-mirage-ability-loadout! (case *v-mirage-loadout-menu-selection* ((0) 0) ((1) 2) ((2) 3) ((3) 6) (else 7))))
+         ((2) (set-v-mirage-ability-loadout! (case *v-mirage-loadout-menu-selection* ((0) 0) ((1) 2) ((2) 3) ((3) 6) ((4) 7) (else 9))))
          (else (set-v-mirage-defense-loadout! (case *v-mirage-loadout-menu-selection* ((0) 0) ((1) 4) ((2) 5) (else 8))))))
       ((cpad-pressed? 0 triangle) (close-v-mirage-loadout-menu))
       ((and (cpad-pressed? 0 circle) (!= *v-mirage-loadout-menu-page* 0))
        (set! *v-mirage-loadout-menu-selection* (- *v-mirage-loadout-menu-page* 1))
        (set! *v-mirage-loadout-menu-page* 0)
        (sound-play "menu-pick"))))
+  (none))
+
+(defun wasdoors-update-v-mirage-loadout-menu ()
+  (if (= *v-mirage-loadout-menu-page* 4)
+      (begin
+        (v-mirage-garage-draw!)
+        (v-mirage-garage-update!)
+        (when (not *v-mirage-garage-open?*)
+          (set! *v-mirage-loadout-menu-page* 0)
+          (set! *v-mirage-loadout-menu-selection* 3)))
+      (legacy-wasdoors-update-v-mirage-loadout-menu))
   (none))
 
 (defun wasdoors-update-v-mirage-loadout-trigger ()
@@ -1823,7 +1870,9 @@
 
 (defun wasdoors-update-v-x-ride-loadout-menu ()
   (wasdoors-draw-v-x-ride-loadout-menu)
-  (let ((last-selection (case *v-x-ride-loadout-menu-page* ((0) 2) ((1) 1) ((2) 4) (else 3))))
+  (when (= *v-x-ride-loadout-menu-page* 2)
+    (wasdoors-draw-active-radar-option *v-x-ride-loadout-menu-selection* (= *v-x-ride-ability-loadout* 9)))
+  (let ((last-selection (case *v-x-ride-loadout-menu-page* ((0) 2) ((1) 1) ((2) 5) (else 3))))
     (cond
       ((cpad-pressed? 0 up)
        (dec! *v-x-ride-loadout-menu-selection*)
@@ -1839,7 +1888,7 @@
          ((0) (set! *v-x-ride-loadout-menu-page* (+ *v-x-ride-loadout-menu-selection* 1))
               (set! *v-x-ride-loadout-menu-selection* 0))
          ((1) (set-v-x-ride-active-loadout! *v-x-ride-loadout-menu-selection*))
-         ((2) (set-v-x-ride-ability-loadout! (case *v-x-ride-loadout-menu-selection* ((0) 0) ((1) 2) ((2) 3) ((3) 6) (else 7))))
+         ((2) (set-v-x-ride-ability-loadout! (case *v-x-ride-loadout-menu-selection* ((0) 0) ((1) 2) ((2) 3) ((3) 6) ((4) 7) (else 9))))
          (else (set-v-x-ride-defense-loadout! (case *v-x-ride-loadout-menu-selection* ((0) 0) ((1) 4) ((2) 5) (else 8))))))
       ((cpad-pressed? 0 triangle) (close-v-x-ride-loadout-menu))
       ((and (cpad-pressed? 0 circle) (!= *v-x-ride-loadout-menu-page* 0))
@@ -1930,9 +1979,200 @@
   (none)
   )
 
+(defun wasdoors-update-six-car-garage ()
+  (cond
+    (*v-car-garage-open?* (v-car-garage-draw!) (v-car-garage-update!))
+    ((and (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+          (= *master-mode* 'game) (not *popup-menu-open*) (not *progress-process*)
+          *target* (focus-test? *target* pilot-riding) (progress-allowed?))
+     (let ((bank (v-car-garage-bank-for (-> *game-info* current-vehicle))))
+       (when bank
+         (let ((car (handle->process (-> *vehicle-info* handle-by-vehicle-type (-> bank vehicle)))))
+           (when (and car (logtest? (-> (the-as wvehicle car) v-flags) (vehicle-flag player-driving))
+                      (not (logtest? (-> (the-as wvehicle car) v-flags) (vehicle-flag dead in-air)))
+                      (<= (vector-length-squared (-> (the-as wvehicle car) rbody lin-velocity)) (square (meters 0.75))))
+             (let ((font (new 'stack 'font-context *font-default-matrix* 54 330 0.0
+                              (font-color cyan) (font-flags shadow kerning large))))
+               (set-width! font 404) (set-height! font 32) (set-scale! font 0.32)
+               (format (clear *temp-string*) "<PAD_L3> Tune ~S" (-> bank label))
+               (pc-encode-utf8-string *temp-string* *pc-encoded-temp-string*)
+               (print-game-text *pc-encoded-temp-string* font #f 44 (bucket-id hud-draw-hud-alpha)))
+             (when (cpad-pressed? 0 l3)
+               (v-car-garage-open! bank) (cpad-clear! 0 l3))))))))
+  (none))
+
+;; Kleiver's shop shares the existing garage manager, pause and input systems.
+(define *kleiver-shop-open?* #f)
+(define *kleiver-shop-page* 0)
+(define *kleiver-shop-selection* 0)
+(define *kleiver-shop-position*
+  (new 'static 'vector :x (meters 2229.40) :y (meters 39.27) :z (meters 117.04) :w 1.0))
+
+(defun kleiver-shop-close! ()
+  (when *kleiver-shop-open?*
+    (set! *kleiver-shop-open?* #f)
+    (set! *popup-menu-open* #f)
+    (when (= *master-mode* 'menu) (set-master-mode 'game)))
+  (none))
+
+(defun kleiver-shop-text! ((text string) (x int) (y int) (scale float) (color font-color))
+  (let ((font (new 'stack 'font-context *font-default-matrix* 32 20 0.0 color (font-flags shadow kerning large))))
+    (set-origin! font x y)
+    (set-width! font 364)
+    (set-height! font 30)
+    (set-scale! font scale)
+    (pc-encode-utf8-string text *pc-encoded-temp-string*)
+    (print-game-text *pc-encoded-temp-string* font #f 44 (bucket-id hud-draw-hud-alpha)))
+  (none))
+
+(defun kleiver-shop-food-name ((food int))
+  (case food ((0) "Rice") ((1) "Grapefruit") ((2) "Orange")
+    ((3) "Lemon") ((4) "Potato") (else "Raspberries")))
+
+(defun kleiver-shop-car-name ((car int))
+  (case car ((0) "V-Turtle") ((1) "V-Snake") ((2) "V-Scorpion")
+    ((3) "V-Toad") ((4) "V-Fox") ((5) "V-Rhino") ((6) "V-Mirage")
+    ((7) "V-X-Ride") ((8) "V-Marauder") ((9) "V-FacCar") (else "V-Catapult")))
+
+(defun kleiver-shop-row-count ()
+  (case *kleiver-shop-page* ((0) 6) ((3) 11) (else 3)))
+
+(defun kleiver-shop-draw! ()
+  (let* ((count (kleiver-shop-row-count))
+         (first (max 0 (- *kleiver-shop-selection* 7)))
+         (shown (min 8 count)))
+    (with-dma-buffer-add-bucket ((buf (-> *display* frames (-> *display* on-screen) global-buf))
+                                 (bucket-id hud-draw-hud-alpha))
+      (draw-sprite2d-xy buf 64 32 384 358 (new 'static 'rgba :r 12 :g 18 :b 19 :a 120) #x3fffff)
+      (draw-sprite2d-xy buf 76 (+ 120 (* (- *kleiver-shop-selection* first) 24)) 360 23
+        (new 'static 'rgba :r 24 :g 88 :b 78 :a 100) #x3fffff))
+    (kleiver-shop-text! "KLEIVER'S SHOP" 84 44 0.43 (font-color cyan))
+    (format (clear *temp-string*) "Orbs: ~D" (the int (-> *game-info* skill)))
+    (kleiver-shop-text! *temp-string* 84 73 0.28 (font-color yellow))
+    (kleiver-shop-text! (case *kleiver-shop-page* ((0) "FOOD") ((1) "BUY ARTIFACTS")
+                         ((2) "SELL ARTIFACTS") (else "EXTRA GEARS"))
+      84 98 0.29 (font-color cyan))
+    (dotimes (row shown)
+      (let* ((item (+ first row)) (y (+ 125 (* row 24)))
+             (color (if (= item *kleiver-shop-selection*) (font-color cyan) (font-color white))))
+        (cond
+          ((= *kleiver-shop-page* 0)
+           (kleiver-shop-text! (kleiver-shop-food-name item) 84 y 0.28 color)
+           (format (clear *temp-string*) "~D orbs   Stock ~D" (-> *hero-kleiver-food-prices* item) (-> *hero-kleiver-food-stock* item))
+           (kleiver-shop-text! *temp-string* 258 y 0.24 color))
+          ((= *kleiver-shop-page* 3)
+           (kleiver-shop-text! (kleiver-shop-car-name item) 84 y 0.26 color)
+           (format (clear *temp-string*) "~D/~D  ~A" (hero-kleiver-gears item) (hero-kleiver-max-gears item)
+             (if (< (hero-kleiver-gears item) (hero-kleiver-max-gears item)) "25 orbs" "Max reached"))
+           (kleiver-shop-text! *temp-string* 258 y 0.23 color))
+          (else
+            (format (clear *temp-string*) "Tier ~D artifact" (+ item 1))
+            (kleiver-shop-text! *temp-string* 84 y 0.28 color)
+            (format (clear *temp-string*) "~D orbs   Own ~D"
+              (hero-kleiver-artifact-price item (= *kleiver-shop-page* 1)) (-> *game-info* hero-artifacts item))
+            (kleiver-shop-text! *temp-string* 258 y 0.24 color)))))
+    (kleiver-shop-text! (case *kleiver-shop-page*
+                         ((0) "Purchased food goes to Food Items.")
+                         ((3) "One permanent forward gear per purchase.")
+                         (else "Exchange one artifact per press."))
+      84 325 0.22 (font-color yellow))
+    (kleiver-shop-text! "<PAD_L1>/<PAD_R1> Category  <PAD_DPAD_UP_DOWN> Select" 84 351 0.22 (font-color white))
+    (kleiver-shop-text! "<PAD_X> Buy / Sell  <PAD_TRIANGLE>/<PAD_CIRCLE> Exit" 84 373 0.22 (font-color white)))
+  (none))
+
+(defun wasdoors-update-kleiver-shop ()
+  (cond
+    ((or (not (logtest? (-> *game-info* secrets) (game-secrets hero-mode)))
+         (!= (level-status? *level* 'wasdoors #f) 'active))
+     (kleiver-shop-close!))
+    (*kleiver-shop-open?*
+     (if (or (!= *master-mode* 'menu) (not *popup-menu-open*)
+             (cpad-pressed? 0 triangle circle start))
+         (begin (cpad-clear! 0 triangle circle start) (kleiver-shop-close!))
+         (begin
+           (cond
+             ((cpad-pressed? 0 l1 r1)
+              (set! *kleiver-shop-page* (mod (+ *kleiver-shop-page* (if (cpad-pressed? 0 r1) 1 3)) 4))
+              (set! *kleiver-shop-selection* 0)
+              (cpad-clear! 0 l1 r1))
+             ((cpad-pressed? 0 up down)
+              (set! *kleiver-shop-selection*
+                (mod (+ *kleiver-shop-selection* (if (cpad-pressed? 0 down) 1 (- (kleiver-shop-row-count) 1)))
+                     (kleiver-shop-row-count)))
+              (cpad-clear! 0 up down))
+             ((cpad-pressed? 0 x)
+              (cpad-clear! 0 x)
+              (if (case *kleiver-shop-page*
+                      ((0) (hero-kleiver-buy-food! *kleiver-shop-selection*))
+                      ((1) (hero-kleiver-trade-artifact! *kleiver-shop-selection* #t))
+                      ((2) (hero-kleiver-trade-artifact! *kleiver-shop-selection* #f))
+                      (else (hero-kleiver-buy-gear! *kleiver-shop-selection*)))
+                  (sound-play "menu-pick") (sound-play "menu-back"))))
+           (kleiver-shop-draw!))))
+    ((and *target* (= *master-mode* 'game) (not *popup-menu-open*)
+          (not (focus-test? *target* dead inactive disable teleporting pilot-riding))
+          (<= (vector-vector-distance-squared (target-pos 0) *kleiver-shop-position*) (square (meters 4))))
+     (kleiver-shop-text! "Kleiver's Shop: <PAD_TRIANGLE>" 84 330 0.36 (font-color white))
+     (when (cpad-pressed? 0 triangle)
+       (cpad-clear! 0 triangle)
+       (hero-kleiver-ensure-food!)
+       (set! *kleiver-shop-page* 0)
+       (set! *kleiver-shop-selection* 0)
+       (set! *kleiver-shop-open?* #t)
+       (set! *popup-menu-open* #t)
+       (set-master-mode 'menu))))
+  (none))
+
+;; Rhino previously had tuning only. Give it a small Abilities page through
+;; the same garage manager, without inventing weapons or changing its controls.
+(define *v-rhino-abilities-open?* #f)
+(define *v-rhino-abilities-selection* 0)
+(defun wasdoors-close-rhino-abilities! ()
+  (when *v-rhino-abilities-open?*
+    (set! *v-rhino-abilities-open?* #f)
+    (set! *popup-menu-open* #f)
+    (when (= *master-mode* 'menu) (set-master-mode 'game)))
+  (none))
+
+(defun wasdoors-update-rhino-abilities! ()
+  (cond
+    ((not (logtest? (-> *game-info* secrets) (game-secrets hero-mode)))
+     (set! *v-rhino-active-radar-equipped?* #f)
+     (wasdoors-close-rhino-abilities!))
+    (*v-rhino-abilities-open?*
+     (cond
+       ((or (!= *master-mode* 'menu) (not *popup-menu-open*) (cpad-pressed? 0 triangle circle start))
+        (cpad-clear! 0 triangle circle start) (wasdoors-close-rhino-abilities!))
+       (else
+         (when (cpad-pressed? 0 up down)
+           (set! *v-rhino-abilities-selection* (- 1 *v-rhino-abilities-selection*))
+           (cpad-clear! 0 up down))
+         (when (cpad-pressed? 0 x)
+           (set! *v-rhino-active-radar-equipped?* (= *v-rhino-abilities-selection* 1))
+           (cpad-clear! 0 x) (sound-play "menu-pick"))
+         (kleiver-shop-text! "V-RHINO - ABILITIES" 84 100 0.4 (font-color cyan))
+         (kleiver-shop-text! (if (= *v-rhino-abilities-selection* 0) "> None" "  None") 84 150 0.35 (font-color white))
+         (kleiver-shop-text! (if (= *v-rhino-abilities-selection* 1) "> Active Radar" "  Active Radar") 84 190 0.35 (font-color cyan))
+         (kleiver-shop-text! (if *v-rhino-active-radar-equipped?* "Equipped: Active Radar" "Equipped: None") 84 240 0.28 (font-color yellow))
+         (kleiver-shop-text! "<PAD_DPAD_UP_DOWN> Select  <PAD_X> Equip  <PAD_CIRCLE> Back" 84 300 0.22 (font-color white)))))
+    ((and *target* (= *master-mode* 'game) (not *popup-menu-open*)
+          (focus-test? *target* pilot-riding) (= (-> *game-info* current-vehicle) (vehicle-type-u8 v-rhino)))
+     (let ((car (as-type (handle->process (-> *target* pilot vehicle)) wvehicle)))
+       (when (and car (-> car rbody)
+                  (<= (vector-length-squared (-> car rbody lin-velocity)) (square (meters 0.75))))
+         (kleiver-shop-text! "<PAD_SQUARE> Abilities" 54 355 0.30 (font-color cyan))
+         (when (cpad-pressed? 0 square)
+           (cpad-clear! 0 square)
+           (set! *v-rhino-abilities-selection* (if *v-rhino-active-radar-equipped?* 1 0))
+           (set! *v-rhino-abilities-open?* #t)
+           (set! *popup-menu-open* #t) (set-master-mode 'menu))))))
+  (none))
+
 (defstate idle (wasdoors-manager)
   :virtual #t
   :exit (behavior ()
+    (wasdoors-close-rhino-abilities!)
+    (kleiver-shop-close!)
     (let ((gp-0 'active)
           (a0-0 *level*)
           )
@@ -1949,7 +2189,10 @@
       )
     )
    :trans (behavior ()
+     (wasdoors-update-rhino-abilities!)
+     (wasdoors-update-kleiver-shop)
      (repair-vehicles self)
+     (wasdoors-update-six-car-garage)
      (wasdoors-update-v-turtle-loadout-trigger)
      (wasdoors-update-v-snake-loadout-trigger)
      (wasdoors-update-v-toad-loadout-trigger)
@@ -1978,12 +2221,16 @@
 
 ;; WARN: Return type mismatch symbol vs none.
 (defun wasdoors-manager-kill ()
-  (close-v-turtle-loadout-menu)
-  (close-v-snake-loadout-menu)
-  (close-v-scorpion-loadout-menu)
-  (close-v-fox-loadout-menu)
-  (close-v-mirage-loadout-menu)
-  (close-v-x-ride-loadout-menu)
+  (wasdoors-close-rhino-abilities!)
+  (kleiver-shop-close!)
+  (when *v-car-garage-open?* (v-car-garage-finish!))
+  ;; Closing a loadout changes shared menu state. Only close menus we opened.
+  (when *v-turtle-loadout-menu-open?* (close-v-turtle-loadout-menu))
+  (when *v-snake-loadout-menu-open?* (close-v-snake-loadout-menu))
+  (when *v-scorpion-loadout-menu-open?* (close-v-scorpion-loadout-menu))
+  (when *v-fox-loadout-menu-open?* (close-v-fox-loadout-menu))
+  (when *v-mirage-loadout-menu-open?* (close-v-mirage-loadout-menu))
+  (when *v-x-ride-loadout-menu-open?* (close-v-x-ride-loadout-menu))
   (wasdoors-close-rock-catcher)
   (kill-by-type wasdoors-manager *active-pool*)
   (set! *wasdoors-manager* (the-as (pointer wasdoors-manager) #f))

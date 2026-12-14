@@ -1432,6 +1432,7 @@
 (defun display-loop-main ((arg0 display))
   "Main function to run entire game engine."
   (with-pp
+    (hero-fruit-stand-update-income!)
 
     ;; do some work on loading a level
     (if (-> *level* loading-level)

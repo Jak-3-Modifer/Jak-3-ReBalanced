@@ -382,3 +382,75 @@
                                            )
                                )
   )
+
+;; Resident trick-token bridge; contains no pointers into streamed Temple code.
+(define-extern *hero-board-token-refresh-frame* int)
+(define-extern *hero-board-token-spin-time* time-frame)
+(define-extern hero-board-token-spin-enabled? (function symbol))
+(define-extern hero-board-token-spin-active! (function none))
+
+(define-extern *hero-board-token-kickflip-time* time-frame)
+(define-extern hero-board-token-kickflip-active! (function none))
+
+(define-extern *hero-board-token-kickspin-time* time-frame)
+(define-extern hero-board-token-kickspin-active! (function none))
+
+(define-extern *hero-board-token-objective* int)
+(define-extern *hero-board-token-noseflip-time* time-frame)
+(define-extern hero-board-token-noseflip-active! (function none))
+(define-extern hero-board-token-noseflip-enabled? (function symbol))
+
+(define-extern *hero-board-token-nosegrab-time* time-frame)
+(define-extern hero-board-token-nosegrab-active! (function none))
+(define-extern hero-board-token-nosegrab-enabled? (function symbol))
+
+(define-extern *hero-board-token-varial-time* time-frame)
+(define-extern hero-board-token-varial-active! (function none))
+
+(define-extern *hero-board-token-shuvit-start* time-frame)
+(define-extern *hero-board-token-shuvit-time* time-frame)
+(define-extern hero-board-token-shuvit-spin! (function none))
+(define-extern hero-board-token-shuvit-kickflip! (function symbol none))
+
+(define-extern *hero-board-token-airwalk-time* time-frame)
+(define-extern hero-board-token-airwalk-active! (function none))
+
+(define-extern *hero-board-token-nofoot-time* time-frame)
+(define-extern hero-board-token-nofoot-method! (function none))
+
+(define-extern *hero-board-token-lazy-backgrab* time-frame)
+(define-extern *hero-board-token-lazy-time* time-frame)
+(define-extern *hero-board-token-lazy-started?* symbol)
+(define-extern hero-board-token-lazy-backgrab! (function none))
+(define-extern hero-board-token-lazy-start! (function none))
+(define-extern hero-board-token-lazy-active! (function none))
+
+(define-extern *hero-board-token-final-method* time-frame)
+(define-extern *hero-board-token-final-time* time-frame)
+(define-extern hero-board-token-final-method! (function none))
+(define-extern hero-board-token-final-spin! (function none))
+
+(define-extern *hero-board-token-grind-time* time-frame)
+(define-extern *hero-board-token-grind-jump-time* time-frame)
+(define-extern *hero-board-token-grind-backgrab-time* time-frame)
+(define-extern hero-board-token-grind-active! (function none))
+(define-extern hero-board-token-grind-jump! (function none))
+
+(define-extern *hero-board-token-airwalk-spin-time* time-frame)
+(define-extern *hero-board-token-airwalk-spin-armed?* symbol)
+(define-extern *hero-board-token-noseflip-zone-frame* int)
+(define-extern hero-board-token-airwalk-spin-start! (function none))
+(define-extern hero-board-token-airwalk-spin-active! (function none))
+
+(define-extern *hero-board-token-5050-stage* int)
+(define-extern *hero-board-token-5050-method-time* time-frame)
+(define-extern *hero-board-token-5050-jump-time* time-frame)
+(define-extern *hero-board-token-5050-time* time-frame)
+(define-extern hero-board-token-5050-method! (function none))
+(define-extern hero-board-token-5050-spin-start! (function none))
+(define-extern hero-board-token-5050-spin-active! (function none))
+(define-extern hero-board-token-5050-rail-enter! (function none))
+(define-extern hero-board-token-5050-rail-active! (function none))
+(define-extern hero-board-token-5050-rail-jump! (function none))
+(define-extern hero-board-token-5050-backflip-start! (function none))
+(define-extern hero-board-token-5050-backflip-active! (function none))
