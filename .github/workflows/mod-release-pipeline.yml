@@ -145,7 +145,15 @@ jobs:
           if [[ "$PRERELEASE" == "true" ]]; then
             release_args+=(--prerelease)
           fi
-          gh release create "$RELEASE_TAG" "${release_args[@]}"
+          if draft=$(gh release view "$RELEASE_TAG" --repo "${{ github.repository }}" --json isDraft --jq .isDraft); then
+            if [[ "$draft" != "true" ]]; then
+              echo "Release $RELEASE_TAG has already been published." >&2
+              exit 1
+            fi
+            echo "Reusing draft release $RELEASE_TAG."
+          else
+            gh release create "$RELEASE_TAG" "${release_args[@]}"
+          fi
 
   # if `buildBinaries`, run the workflow to build and generate artifacts
 
