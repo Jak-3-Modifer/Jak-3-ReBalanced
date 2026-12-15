@@ -194,6 +194,9 @@ The Hero Mode experience is still being developed and may change substantially b
 
 # Installation
 
+> [!NOTE]
+> You need your own copy of Jak 3 to play this.
+
 Jak 3 ReBalanced is designed for use with **OpenGOAL**. Use the link to install it if you haven't already: https://opengoal.dev/docs/usage/installation/
 
 ### Recommended
