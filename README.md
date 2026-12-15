@@ -200,10 +200,6 @@ Jak 3 ReBalanced is designed for use with **OpenGOAL**. Use the link to install 
 
 Install the mod through the OpenGOAL Launcher if it is available in your launcher build. Use the link to install the verified mods: https://jakmods.dev/
 
-### Manual Installation
-
-Press the settings icon, then copy and paste this URL into the mods section: https://raw.githubusercontent.com/Jak-3-Modifer/Jak-3-ReBalanced/main/mods.json
-
 ---
 
 # Releases
