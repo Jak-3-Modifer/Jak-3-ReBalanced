@@ -923,6 +923,9 @@
 (define *hero-fruit-stand-income-time* (the-as time-frame 0))
 (define *hero-fruit-stand-last-clock* (the-as time-frame -1))
 (define *hero-fruit-game-high-score* 0)
+(define *hero-mine-trick-high-score* 0)
+;; Each cell covers 16 big-map pixels. Save files pack this grid one bit per cell.
+(define *hero-desert-map-explored* (new 'static 'array uint8 hero-desert-map-cell-count))
 ;; Level-owned code registers this only while WWD is active.
 (define *hero-fruit-shop-start-hook* (the-as (function none) #f))
 
@@ -1387,6 +1390,58 @@
   (-> this task-perm-list data arg0)
   )
 
+(defconstant temple-climb-world-orb-first-index 83)
+
+(defconstant temple-climb-world-orb-count 22)
+
+(defconstant volcano-world-orb-count 51)
+
+(defconstant forest-world-orb-count 21)
+
+(defconstant volcano-world-orb-mask (the-as uint64 (- (ash 1 volcano-world-orb-count) 1)))
+
+(defconstant forest-world-orb-mask (the-as uint64 (- (ash 1 forest-world-orb-count) 1)))
+
+(defconstant hero-temple-world-orb-count 76)
+
+(defconstant hero-temple-extra-orb-save-bit 57)
+
+(defun game-info-desert-custom-orb-collected? ((game game-info) (index int))
+  (if (< index 64)
+      (logtest? (-> game custom-orbs-mask-0) (the-as uint64 (ash 1 index)))
+      (logtest? (-> game custom-orbs-mask-1) (the-as uint64 (ash 1 (- index 64))))
+      )
+  )
+
+(defun game-info-hero-temple-world-orb-collected? ((game game-info) (index int))
+  (cond
+    ((< index 43)
+     (logtest? (-> game custom-orbs-mask-3)
+               (the-as uint64 (ash 1 (+ index 21)))))
+    ((< index 56)
+     (logtest? (-> game custom-orbs-mask-2)
+               (the-as uint64 (ash 1 (+ (- index 43) 51)))))
+    ((< index 63)
+     (logtest? (-> game custom-orbs-mask-1)
+               (the-as uint64 (ash 1 (+ (- index 56) 57)))))
+    ((< index 70)
+     (logtest? (-> game mine-world-orbs-mask)
+               (the-as uint64 (ash 1 (+ hero-temple-extra-orb-save-bit (- index 63))))))
+    ((= index 70)
+     (logtest? (-> game items) (game-items hero-temple-orb-70)))
+    ((= index 71)
+     (logtest? (-> game items) (game-items hero-temple-orb-71)))
+    (else
+     (logtest? (-> game items)
+             (the-as game-items (ash 1 (+ 36 (- index 72))))))))
+
+(defun templex-orbs-complete? ((game game-info))
+  (dotimes (index temple-climb-world-orb-count)
+    (unless (game-info-desert-custom-orb-collected? game (+ temple-climb-world-orb-first-index index))
+      (return #f)))
+  #t
+  )
+
 (defmethod calculate-percentage ((this game-info))
   (let ((gp-0 0)
         (completed-tasks 0)
@@ -1421,6 +1476,17 @@
         (+! s3-0 1)
         )
       )
+    ;; Each orb objective has the same weight as one eligible mission.
+    (unless (logtest? (-> this secrets) (game-secrets hero-mode))
+      (+! gp-0 4)
+      (when (templex-orbs-complete? this)
+        (+! completed-tasks 1))
+      (when (= (logand (-> this custom-orbs-mask-2) volcano-world-orb-mask) volcano-world-orb-mask)
+        (+! completed-tasks 1))
+      (when (= (logand (-> this custom-orbs-mask-3) forest-world-orb-mask) forest-world-orb-mask)
+        (+! completed-tasks 1))
+      (when (task-complete? this (game-task desert-bbush-custom-orbs))
+        (+! completed-tasks 1)))
     (/ (* 100.0 (the float completed-tasks)) (the float gp-0))
     )
   )
@@ -1603,6 +1669,9 @@
      (set! (-> *hero-npc-shop-info* purchases) (the-as uint 0))
      (set! *hero-fruit-stand-income-time* 0)
      (set! *hero-fruit-game-high-score* 0)
+     (set! *hero-mine-trick-high-score* 0)
+     (dotimes (cell hero-desert-map-cell-count)
+       (set! (-> *hero-desert-map-explored* cell) (the-as uint8 0)))
      (set! *hero-fruit-stand-last-clock* -1)
      (set! *hero-burning-bush-trader-price* (the-as uint 0))
      (dotimes (food 6)

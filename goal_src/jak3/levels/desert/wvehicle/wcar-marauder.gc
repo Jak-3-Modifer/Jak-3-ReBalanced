@@ -37,6 +37,8 @@
 (define-extern hero-interceptor-consume-forced-explosion! (function process symbol))
 (define-extern hero-v-snake-pickup-spawn (function process-drawable none))
 
+(define *hero-desert-hover-infantry-phase?* #f)
+
 (defun v-marauder-camouflage-hides-target? ()
   "True while the current player vehicle is camouflaged.  Marauders keep the
    target-status snapshot they had at activation until this becomes false."
@@ -245,12 +247,12 @@
   ;; movement AI is stateful, and forcing its throttle and brake here can
   ;; leave spawned desert vehicles in an invalid control state.  Camouflage
   ;; instead prevents fresh turret tracking while preserving normal driving.
-  (when *hero-destroy-interceptors-bumper-active?*
-    ;; Bumper Cars has no turret combat. Clear an in-progress burst as well as
-    ;; the request flag so entering the mode cannot leak a final projectile.
+  (when (or *hero-destroy-interceptors-bumper-active?* *hero-desert-hover-infantry-phase?*)
+    ;; Clear both the request and any burst already in progress.
     (set! (-> this turret-control shot-count) 0)
     (logclear! (-> this turret-control flags) (turret-flag should-shoot firing)))
   (unless (or *hero-destroy-interceptors-bumper-active?*
+              *hero-desert-hover-infantry-phase?*
               (v-marauder-camouflage-hides-target?))
     (let ((s5-0 (-> this target-status)))
       (when (< 122880.0 (vector-vector-distance (-> s5-0 position) (-> this root trans)))

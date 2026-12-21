@@ -3649,6 +3649,14 @@
           (t9-0)
           )
       )
+    ;; Use the same temporary weapon mask and queued draw as the Gun Course.
+    (let ((blocked (game-feature gun-red-1 gun-red-2 gun-red-3
+                                 gun-yellow-1 gun-yellow-2 gun-yellow-3
+                                 gun-blue-2 gun-blue-3
+                                 gun-dark-1 gun-dark-2 gun-dark-3)))
+      (set-setting! 'features 'clear (shr (the-as int blocked) 32) blocked))
+    (when (and *target* (!= (-> *game-info* gun-type) (pickup-type gun-blue-1)))
+      (send-event *target* 'change-mode 'gun #f (pickup-type gun-blue-1)))
     ;; Use the shorter limit for the first two attempts, then grant the longer
     ;; limit after Jak has failed the fight twice.
     (set! (-> self time-limit)
@@ -3669,9 +3677,6 @@
     )
   (task-manager-arena-fight-base-method-34 this)
   (task-manager-arena-fight-base-method-33 this)
-  ;; Switching weapons is allowed. When Jak has a gun out, check the active
-  ;; gun; when it is holstered, check the stored selection that R1 will recall.
-  ;; A recalled Vulcan is legal, while a recalled non-Vulcan fails the fight.
   (when (nonzero? (-> this start-time))
     ;; Refresh the lightweight arena fire/ember effect at each authored
     ;; position.  This remains local to the active Arena 3 fight.
@@ -3679,16 +3684,7 @@
       (set-time! (-> this check-timer))
       (launch-arena-3-embers)
       )
-    (when (or (<= (-> *game-info* gun-ammo 2) 0.0)
-              (and (cpad-pressed? 0 r1)
-                   (or (not *target*)
-                       (if (using-gun? *target*)
-                           (!= (-> *target* gun using-gun-type) (pickup-type gun-blue-1))
-                           (!= (-> *target* game gun-type) (pickup-type gun-blue-1))
-                           )
-                       )
-                   )
-              )
+    (when (<= (-> *game-info* gun-ammo 2) 0.0)
       (go-fail this)
       )
     )
@@ -3768,6 +3764,7 @@
       (set! (-> self hud-timer) (the-as handle #f))
       )
     (remove-setting! 'music)
+    (remove-setting! 'features)
     (task-node-close! (game-task-node arena-fight-3-fight) 'event)
     )
   :exit #f
@@ -3775,6 +3772,12 @@
   :code (behavior ()
     (go-virtual complete)
     )
+  )
+
+(defmethod task-manager-method-25 ((this task-manager-arena-fight-3))
+  (remove-setting! 'features)
+  ((method-of-type task-manager-arena-fight-2 task-manager-method-25) this)
+  (none)
   )
 
 (defstate wait-start (task-manager-arena-fight-3)
@@ -3813,7 +3816,7 @@
               (set-height! font (if compact-4x3? 110 100))
               (set-scale! font (if compact-4x3? 0.5 0.6))
               (format (clear *temp-string*)
-                      "<COLOR_BLUE>Vulcan<COLOR_WHITE>/Melee use only,~%No Mag Dump.")
+                      "Don't run out of ammo")
               (pc-encode-utf8-string *temp-string* *pc-encoded-temp-string*)
               (print-game-text *pc-encoded-temp-string* font #f
                                (if compact-4x3? 68 44)

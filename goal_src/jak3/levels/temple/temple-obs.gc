@@ -2185,6 +2185,49 @@
   (go (method-of-object this idle))
   )
 
+(defun hero-temple-rotor-cycle? ((actor entity-actor))
+  (and (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+       (let ((name (res-lump-struct actor 'name string)))
+         (and name
+              (or (string= name "tpl-spindle-3")
+                  (string= name "tpl-fan-two-6")
+                  (string= name "tpl-fan-two-7"))))))
+
+(defun hero-temple-rotor-named? ((actor entity-actor) (expected string))
+  (and (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+       (let ((name (res-lump-struct actor 'name string)))
+         (and name (string= name expected)))))
+
+(defun temple-rotor-time ((now int) (start int) (speed-mode symbol))
+  (cond
+    ((= speed-mode 'slow) (+ start (/ (* 3 (- now start)) 10)))
+    ((= speed-mode 'cycle)
+      (let* ((elapsed (max 0 (- now start)))
+             (phase (mod elapsed (seconds 8))))
+        (+ start
+           (* (/ elapsed (seconds 8)) (seconds 4))
+           (/ (min phase (seconds 5)) 5)
+           (max 0 (- phase (seconds 5))))))
+    (else now)))
+
+(defun temple-spindle-direction-phase ((now int) (start int))
+  (mod (- now start) (seconds 1)))
+
+(defun temple-spindle-angle-time ((now int) (start int) (speed-mode symbol))
+  (if (= speed-mode 'alternate)
+      (let* ((phase (temple-spindle-direction-phase now start))
+             (cycles (/ (- now start) (seconds 1))))
+        (+ (* cycles (the int (seconds 0.4)))
+           (- phase (* 2 (max 0 (- phase (the int (seconds 0.7))))))))
+      (temple-rotor-time now start speed-mode)))
+
+(defmacro temple-spindle-suspend-for (duration &rest body)
+  `(let ((time (temple-rotor-time (current-time) (-> self cycle-start) (-> self speed-mode))))
+     (until (>= (- (temple-rotor-time (current-time) (-> self cycle-start) (-> self speed-mode)) time)
+                ,duration)
+       ,@body
+       (suspend))))
+
 (deftype tpl-spindle (process-drawable)
   ((root           collide-shape :override)
    (init-quat      quaternion     :inline)
@@ -2193,6 +2236,8 @@
    (shudder-angle  float)
    (cycle-time     float)
    (cycle-offset   float)
+   (cycle-start    int)
+   (speed-mode symbol)
    )
   (:state-methods
     idle
@@ -2209,7 +2254,8 @@
 (defstate idle (tpl-spindle)
   :virtual #t
   :enter (behavior ()
-    (set-time! (-> self state-time))
+    (set! (-> self state-time)
+          (the-as time-frame (temple-spindle-angle-time (current-time) (-> self cycle-start) (-> self speed-mode))))
     )
   :trans (behavior ()
     (rider-trans)
@@ -2217,7 +2263,8 @@
                   (new 'stack-no-clear 'quaternion)
                   *z-vector*
                   (* 436.90668
-                     (the float (- (current-time) (-> self state-time)))
+                     (the float (- (temple-spindle-angle-time (current-time) (-> self cycle-start) (-> self speed-mode))
+                                   (-> self state-time)))
                      (lerp-scale 1.0 2.0 (-> self clock clock-ratio) 1.0 0.05)
                      )
                   )
@@ -2255,29 +2302,39 @@
       )
     )
   :code (behavior ()
-    (suspend-for (the int (-> self cycle-offset))
+    (temple-spindle-suspend-for (the int (-> self cycle-offset))
       )
     (until #f
-      (suspend-for (the int (-> self cycle-time))
+      (temple-spindle-suspend-for (the int (-> self cycle-time))
         )
       (sound-play "fan-shake" :position (-> self root trans))
-      (suspend-for (seconds 0.01)
-        (let ((f0-5 (* 36408.89 (the float (- (current-time) time))))
-              (f1-3 (* 0.33333334 (- 3.0 (the float (- (current-time) time)))))
+      (temple-spindle-suspend-for (seconds 0.01)
+        (let ((f0-5 (* 36408.89 (the float (- (temple-rotor-time (current-time) (-> self cycle-start) (-> self speed-mode)) time))))
+              (f1-3 (* 0.33333334 (- 3.0 (the float (- (temple-rotor-time (current-time) (-> self cycle-start) (-> self speed-mode)) time)))))
               )
           (set! (-> self shudder-angle) (* 0.0018204444 f1-3 (sin f0-5)))
           )
         )
       (set! (-> self shudder-angle) 0.0)
-      (suspend-for (seconds 0.04)
+      (temple-spindle-suspend-for (seconds 0.04)
         )
       (sound-play "fan-turn" :position (-> self root trans))
       (let* ((f0-9 100.0)
              (f30-1 (* 16384.0 f0-9))
              )
-        (suspend-for (seconds 0.01)
+        (temple-spindle-suspend-for (seconds 0.01)
           (set! (-> self rot-angle)
-                (the float (sar (shl (the int (+ (-> self rot-angle) (* f30-1 (seconds-per-frame)))) 48) 48))
+                (the float (sar (shl (the int (+ (-> self rot-angle) (* f30-1 (seconds-per-frame)
+                         (if (and (= (-> self speed-mode) 'cycle)
+                                  (< (mod (- (current-time) (-> self cycle-start)) (seconds 8)) (seconds 5)))
+                             0.2
+                             (cond
+                               ((= (-> self speed-mode) 'slow) 0.3)
+                               ((and (= (-> self speed-mode) 'alternate)
+                                     (>= (temple-spindle-direction-phase (current-time) (-> self cycle-start))
+                                         (the int (seconds 0.7))))
+                                -1.0)
+                               (else 1.0)))))) 48) 48))
                 )
           )
         )
@@ -2320,6 +2377,12 @@
     (set! (-> this root) s4-0)
     )
   (process-drawable-from-entity! this arg0)
+  (set! (-> this cycle-start) (current-time))
+  (set! (-> this speed-mode) (cond
+          ((hero-temple-rotor-cycle? arg0) 'cycle)
+          ((hero-temple-rotor-named? arg0 "tpl-spindle-1") 'slow)
+          ((hero-temple-rotor-named? arg0 "tpl-spindle-2") 'alternate)
+          (else #f)))
   (initialize-skeleton
     this
     (the-as skeleton-group (art-group-get-by-name *level* "skel-tpl-spindle" (the-as (pointer level) #f)))
@@ -2364,7 +2427,11 @@
    (cycle-time    float)
    (cycle-offset  float)
    (start-timef   float)
+   (initial-phase float)
+   (reverse-rotation? symbol)
    (next-sound    float)
+   (cycle-start   int)
+   (speed-cycling? symbol)
    (last-sound    float)
    )
   (:state-methods
@@ -2382,15 +2449,24 @@
   :virtual #t
   :enter (behavior ()
     (set! (-> self start-timef) (the float (current-time)))
+    (set! (-> self initial-phase) (-> self start-timef))
     (set! (-> self next-sound) (the float (current-time)))
     )
   :trans (behavior ()
     (let ((f0-2 (lerp-scale 91022.22 (-> self cycle-time) (-> self clock clock-ratio) 1.0 0.05)))
       0.0
-      (+! (-> self start-timef) (* f0-2 (seconds-per-frame)))
+      (+! (-> self start-timef)
+          (* f0-2 (seconds-per-frame)
+             (if (and (-> self speed-cycling?)
+                      (< (mod (- (current-time) (-> self cycle-start)) (seconds 8)) (seconds 5)))
+                 0.2
+                 1.0)))
       )
     (let ((f30-0 (- (-> self start-timef) (-> self cycle-offset))))
-      (let ((a2-2 (quaternion-vector-angle! (new 'stack-no-clear 'quaternion) *z-vector* (+ -3640.889 f30-0))))
+      (let ((a2-2 (quaternion-vector-angle! (new 'stack-no-clear 'quaternion) *z-vector* (+ -3640.889
+                     (if (-> self reverse-rotation?)
+                         (- f30-0 (* 2.0 (- (-> self start-timef) (-> self initial-phase))))
+                         f30-0)))))
         (quaternion*! (-> self root quat) (-> self quat) a2-2)
         )
       (vector-x-quaternion! (new 'stack-no-clear 'vector) (-> self root quat))
@@ -2458,6 +2534,10 @@
     (set! (-> this root) s4-0)
     )
   (process-drawable-from-entity! this arg0)
+  (set! (-> this reverse-rotation?)
+        (if (hero-temple-rotor-named? arg0 "tpl-fan-two-8") #t #f))
+  (set! (-> this cycle-start) (current-time))
+  (set! (-> this speed-cycling?) (if (hero-temple-rotor-cycle? arg0) #t #f))
   (initialize-skeleton
     this
     (the-as skeleton-group (art-group-get-by-name *level* "skel-tpl-fan-two" (the-as (pointer level) #f)))
@@ -2488,6 +2568,8 @@
    (cycle-time    float)
    (cycle-offset  float)
    (start-timef   float)
+   (reverse-rotation? symbol)
+   (initial-phase float)
    (next-sound    float)
    (last-sound    float)
    )
@@ -2506,6 +2588,7 @@
   :virtual #t
   :enter (behavior ()
     (set! (-> self start-timef) (the float (current-time)))
+    (set! (-> self initial-phase) (-> self start-timef))
     (set! (-> self next-sound) (the float (current-time)))
     )
   :trans (behavior ()
@@ -2514,7 +2597,10 @@
       (+! (-> self start-timef) (* f0-2 (seconds-per-frame)))
       )
     (let ((f30-0 (- (-> self start-timef) (-> self cycle-offset))))
-      (let ((a2-2 (quaternion-vector-angle! (new 'stack-no-clear 'quaternion) *z-vector* (+ 10922.667 f30-0))))
+      (let ((a2-2 (quaternion-vector-angle! (new 'stack-no-clear 'quaternion) *z-vector* (+ 10922.667
+                     (if (-> self reverse-rotation?)
+                         (- f30-0 (* 2.0 (- (-> self start-timef) (-> self initial-phase))))
+                         f30-0)))))
         (quaternion*! (-> self root quat) (-> self quat) a2-2)
         )
       (vector-x-quaternion! (new 'stack-no-clear 'vector) (-> self root quat))
@@ -2582,6 +2668,8 @@
     (set! (-> this root) s4-0)
     )
   (process-drawable-from-entity! this arg0)
+  (set! (-> this reverse-rotation?)
+        (if (hero-temple-rotor-named? arg0 "tpl-fan-three-3") #t #f))
   (initialize-skeleton
     this
     (the-as skeleton-group (art-group-get-by-name *level* "skel-tpl-fan-three" (the-as (pointer level) #f)))

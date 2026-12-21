@@ -2777,7 +2777,7 @@
         (set! v0-1 #x41f00000)
         )
     (if (lightjak-player-gun-attack? attack)
-        (set! v0-1 (* (the-as float v0-1) 2.0))
+        (set! v0-1 (* (the-as float v0-1) (lightjak-player-gun-damage-multiplier attack)))
         )
     (the-as float v0-1)
     )

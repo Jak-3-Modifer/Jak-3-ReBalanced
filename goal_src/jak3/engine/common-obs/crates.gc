@@ -1396,6 +1396,16 @@
               (fmax 0.0 (- 40.0 (the float (-> arg0 extra perm user-int8 1))))))
     (set! (-> this fact pickup-spawn-amount) 10.0)
     (logclear! (-> this fact options) (actor-option dont-override-fact)))
+  (when (and arg0 (= (-> arg0 extra level info taskname) 'mine)
+             (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+             (= arg0 (entity-by-name "crate-1002")))
+    (set! (-> this fact pickup-type) (pickup-type ammo-blue))
+    (set! (-> this fact pickup-amount)
+          (if (logtest? (-> arg0 extra perm status) (entity-perm-status subtask-complete))
+              0.0
+              (fmax 0.0 (- 10.0 (the float (-> arg0 extra perm user-int8 1))))))
+    (set! (-> this fact pickup-spawn-amount) 10.0)
+    (logclear! (-> this fact options) (actor-option dont-override-fact)))
   ;; Tower crates roll independently of crates in the rest of the game.
   (when (and arg0 (= (-> arg0 extra level name) 'towera))
     (tower-crate-pickup! (-> this fact))

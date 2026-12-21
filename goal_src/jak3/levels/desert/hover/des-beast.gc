@@ -2648,11 +2648,11 @@
   (set! (-> this can-turn?) #f)
   (cond
     ((kiosk?)
-     (set! (-> this hit-points) 110.0)
+     (set! (-> this hit-points) 114.0)
      (set! (-> this hit-points2) 35.0)
      )
     (else
-      (set! (-> this hit-points) (- 225.0 (* 70.0 (you-suck-scale *game-info* #f 0))))
+      (set! (-> this hit-points) 114.0)
       (set! (-> this hit-points2) 50.0)
       )
     )

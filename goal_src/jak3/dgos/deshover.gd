@@ -2,6 +2,7 @@
  ("desbeast-path-h.o"
   "desbeast-path.o"
   "des-beast.o"
+  "marauder.o"
   "desert-hover.o"
   "deshover-texture.o"
   "tpage-1920.go"
@@ -13,6 +14,8 @@
   ;; Interceptor texture pages required by the Hero Mode Marauder squad.
   "tpage-1712.go"
   "tpage-1713.go"
+  "tpage-1603.go"
+  "marauder-male-ag.go"
   "des-beast-ag.go"
   "daxter-highres-ag.go"
   "jakc-highres-ag.go"

@@ -52,6 +52,8 @@
    (actor-group-count  int32)
    (end-time           time-frame)
    (pad                uint8  8)
+   (infantry-cars      handle 10)
+   (infantry           handle 10)
    )
   )
 
@@ -62,6 +64,43 @@
 ;; Hero Mode Marauders need to resolve their art and texture pages from the
 ;; Desert Hover level rather than the shared desert vehicle level.
 (define *desert-hover-marauder-vehicle-level* (the-as symbol #f))
+
+(defun desert-hover-deploy-infantry! ((this task-manager-desert-hover))
+  (when (and *target* (was-squad-owned-by? *was-squad-control* this))
+    (let ((mesh (-> *was-squad-control* nav-mesh)))
+      (when mesh
+        (dotimes (index 10)
+          (let* ((car-h (was-squad-unit-handle *was-squad-control* index))
+                 (car (as-type (handle->process car-h) v-marauder)))
+            (when (and car
+                       (!= (-> car-h u64) (-> this infantry-cars index u64))
+                       (not (handle->process (-> this infantry index)))
+                       (< (vector-vector-distance (-> car root trans) (target-pos 0)) (meters 45)))
+              (let ((params (new 'stack 'marauder-init-by-other-params)))
+                (vector-x-quaternion! (-> params trans) (-> car root quat))
+                (vector-float*! (-> params trans) (-> params trans) (meters 4))
+                (vector+! (-> params trans) (-> params trans) (-> car root trans))
+                (quaternion-copy! (-> params quat) (-> car root quat))
+                (set! (-> params entity) #f)
+                (set! (-> params art-level) 'deshover)
+                (set! (-> params directed?) #f)
+                (set! (-> params no-initial-move-to-ground?) #f)
+                (set! (-> params multi-focus) #t)
+                (set! (-> params skip-jump) #t)
+                (let ((soldier (as-type
+                                 (ppointer->process (process-spawn marauder this params
+                                                                  :name "hover-marauder" :to this))
+                                 marauder)))
+                  (when soldier
+                    (change-to mesh soldier)
+                    (reset-to-collide-spec (-> soldier focus) (collide-spec jak bot hit-by-others-list player-list jak-vehicle))
+                    (let ((drop (new 'stack-no-clear 'wvehicle-ai-drop-off-params)))
+                      (set! (-> drop proc) soldier)
+                      (vector-copy! (-> drop dest) (-> soldier root trans))
+                      (send-event car 'ai-drop-off drop))
+                    (set! (-> this infantry-cars index) car-h)
+                    (set! (-> this infantry index) (process->handle soldier)))))))))))
+  (none))
 
 (defun desert-hover-refill-ammo! ()
   ;; A retry starts with every currently available gun at its normal maximum.
@@ -89,6 +128,10 @@
 (defstate active (task-manager-desert-hover)
   :virtual #t
   :enter (behavior ()
+    (set! *hero-desert-hover-infantry-phase?* #f)
+    (dotimes (index 10)
+      (set! (-> self infantry-cars index) (the-as handle #f))
+      (set! (-> self infantry index) (the-as handle #f)))
     (desert-hover-clear-car-protection!)
     (clear-hero-hover-painted-beasts!)
     (set! *desert-hover-vehicle-locked-out* #f)
@@ -120,6 +163,10 @@
     (spawn-dust-storm-randomizer self)
     )
   :exit (behavior ()
+    (set! *hero-desert-hover-infantry-phase?* #f)
+    (dotimes (index 10)
+      (let ((soldier (handle->process (-> self infantry index))))
+        (when soldier (deactivate soldier))))
     (desert-hover-clear-car-protection!)
     (clear-hero-hover-painted-beasts!)
     (set! *desert-hover-vehicle-locked-out* #f)
@@ -278,7 +325,8 @@
                          (< (-> beast hit-points2) 0.0)
                          (not (logtest? (-> v1-49 actor extra perm status) (entity-perm-status dead)))
                          (logtest? (-> *game-info* secrets) (game-secrets hero-mode)))
-                (set! (-> *was-squad-control* target-count) 1))
+                (set! (-> *was-squad-control* target-count) 1)
+                (set! *hero-desert-hover-infantry-phase?* #t))
               ;; A negative secondary health value marks the final Beast's
               ;; phase two, whose slower 0.9 speed must remain untouched.
               (when (and beast
@@ -305,6 +353,8 @@
             )
           )
         )
+      (when (and *hero-desert-hover-infantry-phase?* (= s5-1 1) (zero? (-> this end-time)))
+        (desert-hover-deploy-infantry! this))
       (when (nonzero? (-> this end-time))
         (gui-control-method-12
           *gui-control*

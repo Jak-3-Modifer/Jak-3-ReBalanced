@@ -101,8 +101,7 @@
                                      )
   )
 
-;; Session-local Hero Mode desert exploration. Each cell covers 16 big-map pixels.
-(define *hero-desert-map-explored* (new 'static 'array uint8 16384))
+
 (define *hero-desert-map-fog-color* (new 'static 'rgba :a 128))
 
 (defun hero-desert-map-exploration-active? ()

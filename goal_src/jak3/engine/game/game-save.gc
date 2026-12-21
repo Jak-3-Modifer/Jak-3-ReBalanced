@@ -644,6 +644,8 @@
   )
 
 
+(defconstant hero-desert-map-save-words 256)
+
 (defmethod save-game ((this game-info) (save game-save) (name string))
   (with-pp
     (dotimes (s4-0 (-> *level* length))
@@ -1792,6 +1794,13 @@
       (set! (-> tag elt-size) 0)
       (set! (-> tag user-uint64) (the-as uint64 *hero-fruit-game-high-score*))
       (+! (-> save length) 16))
+    (when (> *hero-mine-trick-high-score* 0)
+      (let ((tag (the-as game-save-tag (&+ (the-as pointer (-> save tag)) (-> save length)))))
+        (set! (-> tag elt-type) (game-save-elt hero-artifact-pending-tier-3))
+        (set! (-> tag elt-count) 109)
+        (set! (-> tag elt-size) 0)
+        (set! (-> tag user-uint64) (the-as uint64 *hero-mine-trick-high-score*))
+        (+! (-> save length) 16)))
     ;; Four bits per V-car; backward-compatible extension marker 108.
     (let ((packed (the-as uint64 0)))
       (dotimes (car 11)
@@ -1810,6 +1819,24 @@
         (set! (-> tag elt-size) 0)
         (set! (-> tag user-uint64) (the-as uint64 (-> *hero-fruit-shop-info* owned food)))
         (+! (-> save length) 16)))
+    ;; The extension marker is the word count. The packed grid takes 2048 bytes.
+    (when (logtest? (-> this secrets) (game-secrets hero-mode))
+      (let ((size (+ 16 (* hero-desert-map-save-words 8))))
+        (if (<= (+ (-> save length) size) (-> save allocated-length))
+            (let* ((tag (the-as game-save-tag (&+ (the-as pointer (-> save tag)) (-> save length))))
+                   (words (the-as (pointer uint64) (&+ tag 16))))
+              (set! (-> tag elt-type) (game-save-elt hero-artifact-pending-tier-3))
+              (set! (-> tag elt-count) hero-desert-map-save-words)
+              (set! (-> tag elt-size) 8)
+              (set! (-> tag user-uint64) (the-as uint64 0))
+              (dotimes (word hero-desert-map-save-words)
+                (let ((packed (the-as uint64 0)))
+                  (dotimes (bit 64)
+                    (when (nonzero? (-> *hero-desert-map-explored* (+ (* word 64) bit)))
+                      (logior! packed (shl (the-as uint64 1) bit))))
+                  (set! (-> words word) packed)))
+              (+! (-> save length) size))
+            (format 0 "ERROR: SAVEGAME: insufficient space for Hero Mode desert exploration.~%"))))
     (if (< (-> save allocated-length) (-> save length))
         (format
           0
@@ -1835,6 +1862,9 @@
   (set! (-> *hero-npc-shop-info* purchases) (the-as uint 0))
   (set! *hero-fruit-stand-income-time* 0)
   (set! *hero-fruit-game-high-score* 0)
+  (set! *hero-mine-trick-high-score* 0)
+  (dotimes (cell hero-desert-map-cell-count)
+    (set! (-> *hero-desert-map-explored* cell) (the-as uint8 0)))
   (set! *hero-fruit-stand-last-clock* -1)
   (dotimes (shop 8)
     (set! (-> *hero-npc-shop-info* prices shop) (the-as uint 0)))
@@ -2102,6 +2132,17 @@
                   (set! (-> *hero-kleiver-extra-gears* car)
                         (min (the int (logand (shr packed (* car 4)) 15))
                              (- (hero-kleiver-max-gears car) (hero-kleiver-stock-gears car)))))))
+             ((and (= marker hero-desert-map-save-words)
+                   (= (-> (the-as game-save-tag s4-0) elt-size) 8))
+              (let ((words (the-as (pointer uint64) (&+ (the-as game-save-tag s4-0) 16))))
+                (dotimes (word hero-desert-map-save-words)
+                  (let ((packed (-> words word)))
+                    (dotimes (bit 64)
+                      (set! (-> *hero-desert-map-explored* (+ (* word 64) bit))
+                            (the-as uint8 (logand (shr packed bit) 1))))))))
+             ((= marker 109)
+              (set! *hero-mine-trick-high-score*
+                    (the-as int (-> (the-as game-save-tag s4-0) user-uint64))))
              ((= marker 107)
               (set! *hero-fruit-game-high-score*
                     (the-as int (-> (the-as game-save-tag s4-0) user-uint64))))

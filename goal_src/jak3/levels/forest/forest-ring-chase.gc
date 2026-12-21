@@ -1246,12 +1246,14 @@
 ;; Statue 3 permits five Jet Board mounts and the final statue permits one,
 ;; each lasting at most six seconds.  Globals preserve the fixed runtime
 ;; layouts of the existing mission manager and HUD.
+(defconstant forest-ring-chase-board-use-duration (seconds 6))
 (define *forest-ring-chase-three-board-active?* #f)
 (define *forest-ring-chase-three-board-uses-left* 5)
 (define *forest-ring-chase-three-board-use-start-time* 0)
 (define *forest-ring-chase-three-board-was-active?* #f)
 (define *forest-ring-chase-three-board-dismount-requested?* #f)
 (define *forest-ring-chase-board-limit-statue* -1)
+(define *forest-ring-chase-board-blocked?* #f)
 
 (deftype hud-forest-ring-chase (hud)
   ()
@@ -1267,9 +1269,18 @@
         (set-hud-piece-position! (-> this sprites 1) (the int (+ 462.0 (* 130.0 (-> this offset)))) 235)
         (set! (-> this sprites 1 scale-x) 1.0)
         (set! (-> this sprites 1 scale-y) 1.0)
-        (set! (-> this strings 1 scale) 1.0)
-        (format (clear (-> this strings 1 text)) "~D" *forest-ring-chase-three-board-uses-left*)
-        (set-as-offset-from! (the-as hud-sprite (-> this strings 1 pos)) (-> this sprites 1 pos) 5 55)
+        (let ((start *forest-ring-chase-three-board-use-start-time*))
+          (if (nonzero? start)
+              (let ((ticks (max 0 (- forest-ring-chase-board-use-duration (- (-> *display* game-clock frame-counter) start)))))
+                (set! (-> this strings 1 scale) 0.75)
+                (format (clear (-> this strings 1 text)) "~D / ~Ds"
+                        *forest-ring-chase-three-board-uses-left*
+                        (/ (+ ticks (- (seconds 1) 1)) (seconds 1)))
+                (set-as-offset-from! (the-as hud-sprite (-> this strings 1 pos)) (-> this sprites 1 pos) -12 55))
+              (begin
+                (set! (-> this strings 1 scale) 1.0)
+                (format (clear (-> this strings 1 text)) "~D" *forest-ring-chase-three-board-uses-left*)
+                (set-as-offset-from! (the-as hud-sprite (-> this strings 1 pos)) (-> this sprites 1 pos) 5 55))))
         )
       (begin
         (set! (-> this sprites 1 scale-x) 0.0)
@@ -2170,17 +2181,6 @@
     (let ((t9-0 (method-of-type task-manager task-manager-method-26)))
       (t9-0 this)
       )
-    ;; Statue 2 becomes an on-foot challenge only after its ring chase starts.
-    ;; Rising or approaching the statue does not count.
-    (when (and *target*
-               (= (-> this current-statue) 1)
-               (focus-test? *target* board)
-               (or (and (nonzero? (-> this found-ring?)) (-> this found-ring?))
-                   (and (nonzero? (-> this ring-finder)) (handle->process (-> this ring-finder)))
-                   )
-               )
-      (go-fail this)
-      )
     ;; Statues 3 and 5 are limited Jet Board challenges.  Count a use only
     ;; when Jak newly enters board mode, then request the board's normal
     ;; dismount after six seconds.  Statue 3 allows five uses; Statue 5 one.
@@ -2207,17 +2207,18 @@
             (begin
               (when (not *forest-ring-chase-three-board-was-active?*)
                 (if (zero? *forest-ring-chase-three-board-uses-left*)
-                    (go-fail this)
+                    (send-event *target* 'change-mode 'normal)
                     (begin
                       (-! *forest-ring-chase-three-board-uses-left* 1)
-                      (set-time! *forest-ring-chase-three-board-use-start-time*)
+                      (set! *forest-ring-chase-three-board-use-start-time* (-> *display* game-clock frame-counter))
                       (set! *forest-ring-chase-three-board-dismount-requested?* #f)
                       )
                     )
                 )
               (set! *forest-ring-chase-three-board-was-active?* #t)
               (when (and (not *forest-ring-chase-three-board-dismount-requested?*)
-                         (time-elapsed? *forest-ring-chase-three-board-use-start-time* (seconds 6)))
+                         (>= (- (-> *display* game-clock frame-counter) *forest-ring-chase-three-board-use-start-time*)
+                             forest-ring-chase-board-use-duration))
                 (send-event *target* 'change-mode 'normal)
                 (set! *forest-ring-chase-three-board-dismount-requested?* #t)
                 )
@@ -2235,6 +2236,20 @@
           (set! *forest-ring-chase-three-board-dismount-requested?* #f)
           )
         )
+    ;; Block the standard mount path, leaving the final paid ride intact.
+    (let ((blocked?
+            (or (and (= (-> this current-statue) 1)
+                     (or (-> this found-ring?)
+                         (handle->process (-> this ring-finder))))
+                (and *forest-ring-chase-three-board-active?*
+                     (zero? *forest-ring-chase-three-board-uses-left*)
+                     (zero? *forest-ring-chase-three-board-use-start-time*)))))
+      (when (!= (if blocked? #t #f) *forest-ring-chase-board-blocked?*)
+        (if blocked?
+            (let ((feature (game-feature board)))
+              (set-setting! 'features 'clear (shr (the-as int feature) 32) feature))
+            (remove-setting! 'features))
+        (set! *forest-ring-chase-board-blocked?* (if blocked? #t #f))))
     (when (and (-> this ring-manager-entity)
                (< (-> this current-statue) (the-as uint (-> this actor-group 0 length)))
                (< (-> this current-ring) (the-as uint (-> this actor-group (+ (-> this current-statue) 2) length)))
@@ -2497,6 +2512,8 @@
 
 (defmethod task-manager-method-25 ((this task-manager-forest-ring-chase))
   ((method-of-type task-manager task-manager-method-25) this)
+  (remove-setting! 'features)
+  (set! *forest-ring-chase-board-blocked?* #f)
   (remove-setting! 'airlock)
   (none)
   )

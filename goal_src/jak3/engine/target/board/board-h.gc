@@ -55,6 +55,11 @@
     (end-combo! (_type_) none)))
 
 (define-extern *board-trick-tracker* board-trick-tracker)
+(define-extern mine-trick-feed-start-spin! (function target none))
+(define-extern mine-trick-feed-move! (function target string none))
+(define-extern mine-trick-feed-flip-complete! (function target none))
+(define-extern mine-trick-feed-rail-enter! (function target none))
+(define-extern mine-trick-feed-rail-jump! (function target none))
 
 )
 
@@ -293,6 +298,76 @@
                               )
         )
 
+(defun mineb-upper-camera-zone-inside? ((point vector))
+  (and (>= (-> point y) (meters 24.66))
+       (<= (-> point y) (meters 36.09))
+       (let ((x (/ (-> point x) (meters 1)))
+             (z (/ (-> point z) (meters 1))))
+         ;; Cross products for the four surveyed X/Z edges in perimeter order.
+         (and (>= (* 44.70 (- z 129.92)) (* 3.81 (+ x 162.69)))
+              (>= (* -10.97 (- z 133.73)) (* 44.00 (+ x 117.99)))
+              (>= (* -42.61 (- z 177.73)) (* -10.68 (+ x 128.96)))
+              (>= (* 8.88 (- z 167.05)) (* -37.13 (+ x 171.57)))))))
+
+(defun hero-mine-elevator-board-blocked? ((pos vector))
+  (and (hero-mine-explore-elevator-segment?)
+       (let ((x (/ (-> pos x) (meters 1)))
+             (z (/ (-> pos z) (meters 1))))
+         ;; Test the four X/Z edges of each quadrilateral in perimeter order.
+         (or (and (>= (* -32.57 (- z 87.21)) (* -1.32 (+ x 69.81)))
+                  (>= (* -0.12 (- z 85.89)) (* -23.57 (+ x 102.38)))
+                  (>= (* 35.72 (- z 62.32)) (* -4.72 (+ x 102.50)))
+                  (>= (* -3.03 (- z 57.60)) (* 29.61 (+ x 66.78))))
+             (and (<= (* -22.67 (- z 130.20)) (* 20.41 (+ x 34.09)))
+                  (<= (* 4.31 (- z 150.61)) (* 36.01 (+ x 56.76)))
+                  (<= (* 32.29 (- z 186.62)) (* -18.06 (+ x 52.45)))
+                  (<= (* -13.93 (- z 168.56)) (* -38.36 (+ x 20.16))))))))
+
+(defun mineb-jetboard-box-inside? ((point vector))
+  (and (>= (-> point y) (meters 24.99))
+       (<= (-> point y) (meters 36.27))
+       (let ((x (/ (-> point x) (meters 1)))
+             (z (/ (-> point z) (meters 1))))
+         ;; Clockwise perimeter in the X/Z plane.
+         (and (<= (* 0.50 (- z 161.90)) (* 15.97 (+ x 124.24)))
+              (<= (* 22.12 (- z 177.87)) (* 1.64 (+ x 123.74)))
+              (<= (* 3.34 (- z 179.51)) (* -19.38 (+ x 101.62)))
+              (<= (* -25.96 (- z 160.13)) (* 1.77 (+ x 98.28)))))))
+
+(define *hero-mine-trick-state* 'idle)
+(define *hero-mine-trick-score* 0.0)
+
+(defun hero-mine-trick-scoring? ((jak target))
+  (and (= *hero-mine-trick-state* 'active)
+       (= jak *target*)
+       (-> jak current-level)
+       (= (-> jak current-level info taskname) 'mine)))
+
+(defun board-air-spin-points ((jak target))
+  (let ((rotation (fabs (-> jak board roty-cum))))
+    (cond
+      ((hero-mine-trick-scoring? jak)
+       (if (>= rotation (degrees 90))
+           (* 4.0 (/ rotation (degrees 1)))
+           0.0))
+      ((>= rotation 191146.67) 4000.0)
+      ((>= rotation 126520.89) 2000.0)
+      ((>= rotation 49152.0) 500.0)
+      (else 0.0))))
+
+(defun hero-mine-board-blocked? ((jak target))
+  (let ((pos (-> jak control trans))
+        (level (-> jak current-level)))
+    (and (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+         (not (and (= *hero-mine-trick-state* 'active)
+                   level (= (-> level info taskname) 'mine)))
+         (not (task-node-closed? (game-task-node mine-explore-armor)))
+         (or (hero-mine-elevator-board-blocked? pos)
+             (and level
+                  (= (-> level name) 'mineb)
+                  (or (mineb-upper-camera-zone-inside? pos)
+                      (mineb-jetboard-box-inside? pos)))))))
+
 (defbehavior want-to-board? target ()
   (and (logtest? (logand (game-feature board) (-> *setting-control* user-current features)) (-> self game features))
        (or (and (cpad-pressed? (-> self control cpad number) r2)
@@ -307,6 +382,7 @@
            )
        (not (focus-test? self dead hit grabbed in-head edge-grab pole flut tube board pilot mech indax teleporting))
        (or (zero? (-> self board)) (time-elapsed? (-> self board board-time) (seconds 0.5)))
+       (not (hero-mine-board-blocked? self))
        (not (logtest? (target-flags prevent-board invisible) (-> self target-flags)))
        (< (-> self board board-time) (-> self control list-time-on-ground))
        (not (logtest? (surface-flag no-board) (-> self control current-surface flags)))

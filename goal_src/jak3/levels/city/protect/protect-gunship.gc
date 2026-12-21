@@ -1589,7 +1589,7 @@
     (let ((gp-1 (new 'static 'fact-info)))
       (set! (-> gp-1 process) self)
       (set! (-> gp-1 pickup-type) (pickup-type ammo-random))
-      (set! (-> gp-1 pickup-amount) 15.0)
+      (set! (-> gp-1 pickup-amount) 30.0)
       (dotimes (s5-0 3)
         (set! (-> gp-1 pickup-spawn-amount) (the float (+ (logand (rand-uint31-gen *random-generator*) 1) 1)))
         (drop-pickup gp-1 #t *entity-pool* gp-1 0 #t)

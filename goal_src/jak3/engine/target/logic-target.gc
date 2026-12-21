@@ -7,6 +7,7 @@
 
 ;; DECOMP BEGINS
 
+
 (defbehavior build-conversions target ((arg0 vector))
   (when (!= (-> self control prev-surf) (-> self control surf))
     (set! (-> self control prev-surf) (-> self control surf))
@@ -1764,12 +1765,21 @@
         )
     )
   (let ((v1-226 (-> self current-level)))
-    (if (and (or (time-elapsed? (-> self control last-time-on-surface) (seconds 2)) (focus-test? self pilot))
-             (and v1-226
-                  (< (-> self control trans y) (-> v1-226 info bottom-height))
-                  (not (and (= *cheat-mode* 'debug) (cpad-hold? (-> self control cpad number) r2)))
-                  )
-             )
+    (when (and v1-226
+               (or (and (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+                        (= (-> v1-226 info taskname) 'mine)
+                        (not (task-node-closed? (game-task-node mine-explore-resolution)))
+                        (!= *hero-mine-trick-state* 'loading)
+                        (!= *hero-mine-trick-state* 'active)
+                        (> (-> self control trans y) (meters 165.34))
+                        (= *master-mode* 'game)
+                        (not (movie?))
+                        (not (focus-test? self dead teleporting)))
+                   (and (or (time-elapsed? (-> self control last-time-on-surface) (seconds 2))
+                            (focus-test? self pilot))
+                        (< (-> self control trans y) (-> v1-226 info bottom-height))
+                        (not (and (= *cheat-mode* 'debug)
+                                  (cpad-hold? (-> self control cpad number) r2))))))
         (send-event
           self
           'attack-invinc

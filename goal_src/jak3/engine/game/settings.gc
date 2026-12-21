@@ -1680,6 +1680,9 @@
         (set! (-> s5-0 stereo-mode) (-> s4-0 stereo-mode))
         (sound-set-stereo-mode (-> s5-0 stereo-mode))
         )
+      ;; Mine B's elevator task silences the music bank even when the task supplies one.
+      (when (= *mine-custom-sfx-ambience* 'mine-b-elevator-silent)
+        (set! (-> s4-0 music) #f))
       (when (and (!= (-> s4-0 music) (-> s5-0 music))
                  (and (zero? (rpc-busy? 1))
                       (or (not (-> s4-0 music))

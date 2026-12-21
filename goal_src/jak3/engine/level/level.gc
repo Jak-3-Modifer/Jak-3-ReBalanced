@@ -3734,6 +3734,13 @@
                           ;; this independent SFX ambience continues underneath.
                           (set! (-> *setting-control* user-default music) (-> s3-0 info music-bank))
                           )
+                         ((and (= (-> s3-0 name) 'mineb)
+                               (hero-mine-explore-elevator-segment?))
+                          (when (!= *mine-custom-sfx-ambience* 'mine-b-elevator-silent)
+                            (stop-main-music)
+                            (set! *mine-custom-sfx-ambience* 'mine-b-elevator-silent))
+                          (set! (-> *setting-control* user-default music) (-> s3-0 info music-bank))
+                          )
                          ((= (-> s3-0 name) 'mineb)
                           (when (!= *mine-custom-sfx-ambience* 'mine-b)
                             (stop-main-music)

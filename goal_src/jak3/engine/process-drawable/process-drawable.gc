@@ -573,6 +573,13 @@
   (if (nonzero? (-> this skel))
       (ja-channel-set! 0)
       )
+  ;; Keep the five Mine C elevator kills available after their area unloads.
+  (when (and (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+             (-> this entity)
+             (case (-> this entity aid)
+               ((#xa21d #xa21e #xa21f #x92b2 #x92b3) #t)
+               (else #f)))
+    (process-entity-status! this (entity-perm-status save) #t))
   (process-entity-status! this (entity-perm-status dead) #t)
   0
   (none)

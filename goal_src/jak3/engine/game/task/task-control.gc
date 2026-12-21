@@ -1274,6 +1274,14 @@ Do not change completion flags: these tables are runtime configuration, not save
     )
   )
 
+(defun hero-mine-explore-elevator-segment? ()
+  ;; The elevator manager spans the armor objective and ends at mission resolution.
+  (if (and (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+           (task-node-closed? (game-task-node mine-explore-introduction))
+           (not (task-node-closed? (game-task-node mine-explore-resolution))))
+      #t
+      #f))
+
 (defun task-node-close! ((arg0 game-task-node) (arg1 symbol))
   (open! (-> *game-info* sub-task-list arg0) arg1)
   0

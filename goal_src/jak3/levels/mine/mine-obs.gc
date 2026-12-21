@@ -41,13 +41,56 @@
          (<= (fabs (- (-> point y) (-> *minea-camera-oval-center* y)))
              *minea-camera-oval-half-height*))))
 
+(define *minea-elevator-camera-pos*
+  (new 'static 'vector :x -86726.6406 :y 90922.2812 :z 662469.1875 :w 1.0))
+(define *minea-elevator-camera-rot*
+  (new 'static 'matrix
+    :rvec (new 'static 'vector :x 0.0371 :z 0.9993)
+    :uvec (new 'static 'vector :x -0.1113 :y 0.9937 :z 0.0041)
+    :fvec (new 'static 'vector :x -0.9930 :y -0.1114 :z 0.0369)
+    :trans (new 'static 'vector :w 1.0)))
+
+(define *minea-elevator-camera-resume-time* (the-as time-frame 0))
+(define *mineb-upper-camera-resume-time* (the-as time-frame 0))
+
+(defun mineb-elevator-camera-checkpoint-reached? ()
+  (let ((checkpoint (-> *game-info* current-continue)))
+    (and checkpoint
+         (= (-> checkpoint level) 'mineb)
+         (not (string= (-> checkpoint name) "mineb-start")))))
+
+(defun mineb-elevator-camera-freeze? ((jak target))
+  (or (= (-> jak state) target-lightjak-freeze)
+      (handle->process (-> jak lightjak freeze-control))))
+
+(defun minea-elevator-camera-inside? ((point vector))
+  (and (>= (-> point y) (meters 13.0))
+       (<= (-> point y) (meters 26.93))
+       (let ((x (/ (-> point x) (meters 1)))
+             (z (/ (-> point z) (meters 1))))
+         ;; Cross products for the five surveyed X/Z edges in perimeter order.
+         (and (>= (* 18.28 (- z 157.19)) (* -2.33 (+ x 41.95)))
+              (>= (* 0.39 (- z 154.86)) (* 20.55 (+ x 23.67)))
+              (>= (* -26.33 (- z 175.41)) (* 11.10 (+ x 23.28)))
+              (>= (* -47.55 (- z 186.51)) (* -11.32 (+ x 49.61)))
+              (>= (* 55.21 (- z 175.19)) (* -18.00 (+ x 97.16)))))))
+
+(define *mineb-upper-camera-pos*
+  (new 'static 'vector :x -503980.2812 :y 135915.8906 :z 647967.6875 :w 1.0))
+(define *mineb-upper-camera-rot*
+  (new 'static 'matrix
+    :rvec (new 'static 'vector :x 0.0147 :z 0.9998)
+    :uvec (new 'static 'vector :x -0.0366 :y 0.9993 :z 0.0005)
+    :fvec (new 'static 'vector :x -0.9992 :y -0.0366 :z 0.0147)
+    :trans (new 'static 'vector :w 1.0)))
+
 (deftype minea-camera-oval (process)
-  ((inside? symbol)
+  ((zone int32)
    (slave handle)
    (saved-fov float))
   (:state-methods active))
 
-(defun minea-camera-oval-enter! ((manager minea-camera-oval))
+(defun minea-camera-oval-enter! ((manager minea-camera-oval) (pos vector) (rot matrix) (fov float))
   (when (and *camera* *camera-combiner*)
     (let ((slave-pp (process-spawn camera-slave :init cam-slave-init cam-fixed #f
                       :name "minea-oval-camera" :from *camera-dead-pool* :to *camera*)))
@@ -55,10 +98,10 @@
         (let ((slave (the-as camera-slave (ppointer->process slave-pp)))
               (settings (-> *camera* settings)))
           (set! (-> manager saved-fov) (-> *camera-combiner* fov))
-          (vector-copy! (-> slave trans) *minea-camera-oval-pos*)
-          (vector-copy! (-> slave saved-pt) *minea-camera-oval-pos*)
-          (matrix-copy! (-> slave tracking inv-mat) *minea-camera-oval-rot*)
-          (set! (-> slave fov) (degrees 64.0))
+          (vector-copy! (-> slave trans) pos)
+          (vector-copy! (-> slave saved-pt) pos)
+          (matrix-copy! (-> slave tracking inv-mat) rot)
+          (set! (-> slave fov) fov)
           ;; set-slave snapshots the outgoing view and retires its process.
           ;; Do not deactivate that process before the combiner reads it.
           (let ((old-interp (-> settings interp-time)))
@@ -94,18 +137,37 @@
   :virtual #t
   :exit (behavior () (minea-camera-oval-exit! self))
   :trans (behavior ()
-    (let ((inside? (and *target*
-                       (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
-                       (not (movie?))
-                       (not (focus-test? *target* dead teleporting))
-                       (minea-camera-oval-inside? (target-pos 0)))))
-      (cond ((and inside? (not (-> self inside?))) (minea-camera-oval-enter! self))
-            ((and (not inside?) (-> self inside?)) (minea-camera-oval-exit! self)))
-      (set! (-> self inside?) (if inside? #t #f))))
+    (let ((zone (if (and *target*
+                         (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+                         (not (task-node-closed? (game-task-node mine-explore-armor)))
+                         (not (movie?))
+                         (not (focus-test? *target* dead teleporting)))
+                    (cond
+                      ((minea-camera-oval-inside? (target-pos 0)) 1)
+                      ((and (mineb-upper-camera-zone-inside? (target-pos 0))
+                            (>= (-> *display* base-clock frame-counter) *mineb-upper-camera-resume-time*)
+                            (not (mineb-elevator-camera-freeze? *target*))) 3)
+                      ((and (not (mineb-elevator-camera-checkpoint-reached?))
+                            (minea-elevator-camera-inside? (target-pos 0)))
+                       (if (mineb-elevator-camera-freeze? *target*)
+                           (-> self zone)
+                           (if (>= (-> *display* base-clock frame-counter) *minea-elevator-camera-resume-time*)
+                               2
+                               0)))
+                      (else 0))
+                    0)))
+      (when (!= zone (-> self zone))
+        (when (nonzero? (-> self zone))
+          (minea-camera-oval-exit! self))
+        (case zone
+          ((1) (minea-camera-oval-enter! self *minea-camera-oval-pos* *minea-camera-oval-rot* (degrees 64.0)))
+          ((2) (minea-camera-oval-enter! self *minea-elevator-camera-pos* *minea-elevator-camera-rot* (degrees 63.9999)))
+          ((3) (minea-camera-oval-enter! self *mineb-upper-camera-pos* *mineb-upper-camera-rot* (degrees 63.9999))))
+        (set! (-> self zone) zone))))
   :code sleep-code)
 
 (defbehavior minea-camera-oval-init-by-other minea-camera-oval ()
-  (set! (-> self inside?) #f)
+  (set! (-> self zone) 0)
   (set! (-> self slave) (the-as handle #f))
   (go-virtual active))
 
@@ -324,6 +386,8 @@
   (go-virtual active))
 
 (defun minea-camera-oval-activate ((lev level))
+  (set! *minea-elevator-camera-resume-time* (the-as time-frame 0))
+  (set! *mineb-upper-camera-resume-time* (the-as time-frame 0))
   ;; Reactivation/save reload must not create multiple camera managers.
   (kill-by-type minea-camera-oval *active-pool*)
   (kill-by-type mine-invisible-ledge *active-pool*)
@@ -665,9 +729,13 @@
        ;; entities directly instead of broadcasting to every moving platform.
        (if (string= (-> self name) "min-rat-engine-8")
            (begin
+             (set! *mineb-upper-camera-resume-time*
+                   (+ (-> *display* base-clock frame-counter) (seconds 4)))
              (send-event (process-by-ename "min-rotating-plat-1") 'hero-blue-power)
              (send-event (process-by-ename "min-rotating-plat-2") 'hero-blue-power))
            (begin
+             (set! *minea-elevator-camera-resume-time*
+                   (+ (-> *display* base-clock frame-counter) (seconds 2)))
              (send-event (process-by-name "min-moving-plat-1" *active-pool*) 'hero-pulse)
              (send-event (process-by-name "min-moving-plat-2" *active-pool*) 'hero-pulse)
              (send-event (process-by-name "min-moving-plat-3" *active-pool*) 'hero-pulse)))
@@ -1287,12 +1355,15 @@
   (go (method-of-object this idle))
   )
 
+(define-extern *hero-mine-ring-active?* symbol)
+
 (deftype min-target-sign (mine-platform-base)
   ((off-part        sparticle-launch-control)
    (on-part         sparticle-launch-control)
    (track-pos       vector  :inline)
    (alt-actor       entity-actor)
    (touched-train?  symbol)
+   (ring-lowered?   symbol)
    )
   (:state-methods
     dormant
@@ -1315,7 +1386,8 @@
 (defbehavior target-sign-event-handler min-target-sign ((arg0 process) (arg1 int) (arg2 symbol) (arg3 event-message-block))
   (case arg2
     (('down?)
-     (logtest? (-> self entity extra perm status) (entity-perm-status subtask-complete))
+     (or *hero-mine-ring-active?*
+     (logtest? (-> self entity extra perm status) (entity-perm-status subtask-complete)))
      )
     )
   )
@@ -1327,9 +1399,13 @@
     (setup-masks (-> self draw) 4 10)
     )
   :trans (behavior ()
-    (if (task-node-open? (game-task-node mine-blow-resolution))
-        (go-virtual idle)
-        )
+    (cond
+      (*hero-mine-ring-active?*
+       (set! (-> self ring-lowered?) #t)
+       (setup-masks (-> self draw) 2 12)
+       (go-virtual idle-down))
+      ((task-node-open? (game-task-node mine-blow-resolution))
+       (go-virtual idle)))
     )
   :code sleep-code
   )
@@ -1386,6 +1462,10 @@
           )
         )
       )
+    (when *hero-mine-ring-active?*
+      (set! (-> self ring-lowered?) #t)
+      (setup-masks (-> self draw) 2 12)
+      (go-virtual idle-down))
     (spawn-on-off-part self #f)
     )
   :code transform-and-sleep-code
@@ -1481,6 +1561,15 @@
           )
         )
       )
+    (when (and (-> self ring-lowered?)
+               (not *hero-mine-ring-active?*)
+               (not (task-node-closed? (game-task-node mine-blow-resolution)))
+               (not (logtest? (-> self entity extra perm status) (entity-perm-status subtask-complete))))
+      (set! (-> self ring-lowered?) #f)
+      (ja :group! min-target-sign-idle-ja :num! none :frame-num 1.0)
+      (if (task-node-open? (game-task-node mine-blow-resolution))
+          (go-virtual idle)
+          (go-virtual dormant)))
     (spawn-on-off-part self #t)
     )
   :code (behavior ()
@@ -1635,6 +1724,7 @@
   (set! (-> this on-part) (create-launch-control group-min-target-sign-on this))
   (set! (-> this alt-actor) (entity-actor-lookup arg0 'alt-actor 0))
   (set! (-> this touched-train?) #f)
+  (set! (-> this ring-lowered?) #f)
   (let ((v1-11 (-> *game-info* sub-task-list (game-task-node mine-blow-resolution))))
     (when (and v1-11 (< (the-as uint 2) (-> v1-11 death-count)))
       (let ((f0-1 (/ 1.0 (- 1.0 (* 0.04 (the float (max 0 (min 5 (the-as int (+ (-> v1-11 death-count) -2)))))))))

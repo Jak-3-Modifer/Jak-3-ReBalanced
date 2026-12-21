@@ -2674,55 +2674,6 @@
   )
 
 
-(deftype board-score-hud (hud-goal)
-  ()
-  )
-
-
-(defmethod draw ((this board-score-hud))
-  (set-hud-piece-position! (-> this sprites 0) 447 70)
-  (format (clear (-> this strings 0 text)) "~D" (-> this values 0 current))
-  (set-as-offset-from! (the-as hud-sprite (-> this strings 0 pos)) (-> this sprites 0 pos) 0 -8)
-  (set-as-offset-from! (the-as hud-sprite (-> this strings 1 pos)) (-> this sprites 0 pos) 0 -40)
-  ((method-of-type hud draw) this)
-  0
-  (none)
-  )
-
-(defmethod update-values! ((this board-score-hud))
-  (set! (-> this values 0 target) (the int (-> *game-info* score)))
-  ((method-of-type hud update-values!) this)
-  0
-  (none)
-  )
-
-(defmethod init-callback ((this board-score-hud))
-  (set! (-> this gui-id)
-        (add-process *gui-control* this (gui-channel hud-upper-right) (gui-action hidden) (-> this name) 81920.0 0)
-        )
-  (logior! (-> this flags) (hud-flags show))
-  (set! (-> this sprites 0 tid) (the-as texture-id (get-texture hud-scoreboard-01 level-default-minimap)))
-  (set! (-> this sprites 0 scale-x) 1.2)
-  (set! (-> this sprites 0 flags) (hud-sprite-flags hsf3))
-  (alloc-string-if-needed this 0)
-  (set! (-> this strings 0 scale) 0.5)
-  (set! (-> this strings 0 flags) (font-flags kerning middle large))
-  (set! (-> this strings 0 color) (font-color red))
-  (alloc-string-if-needed this 1)
-  (set! (-> this strings 1 scale) 0.75)
-  (set! (-> this strings 1 flags) (font-flags kerning middle large))
-  (set! (-> this strings 1 color) (font-color red))
-  (let ((s5-0 format)
-        (gp-1 (clear (-> this strings 1 text)))
-        (s4-0 "~S")
-        )
-    (format (clear *temp-string*) (lookup-text! *common-text* (text-id score) #f))
-    (s5-0 gp-1 s4-0 *temp-string*)
-    )
-  0
-  (none)
-  )
-
 (deftype task-manager-bbush-board (task-manager)
   ((score            float)
    (challenge-done   symbol)

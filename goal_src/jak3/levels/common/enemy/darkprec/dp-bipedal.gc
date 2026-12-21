@@ -25,21 +25,25 @@
                         (-> attack penetrate-using))))))
 
 
+(defun dp-bipedal-gun-dark-2-attack? ((attack attack-info))
+  (or (logtest? (penetrate jak-dark-blackhole) (-> attack penetrate-using))
+      (= (-> attack mode) 'gravity-end))
+  )
+
 (defmethod shield-attack-handler ((this dp-bipedal-shield) (arg0 process-focusable) (arg1 event-message-block))
   (let ((s4-0 (-> arg1 param 0))
         (attack (the-as attack-info (-> arg1 param 1)))
         )
     (cond
-      ((dp-bipedal-lightjak-melee-attack? arg0 arg1)
+      ((dp-bipedal-gun-dark-2-attack? attack) #t)
+      ((or (dp-bipedal-lightjak-melee-attack? arg0 arg1)
+           (lightjak-player-gun-attack? attack))
        (if (not (send-shield-attack this arg0 (the-as touching-shapes-entry s4-0) (the-as int (-> this persistent-attack-id)))
                 )
            (send-shoves (-> this root) arg0 (the-as touching-shapes-entry s4-0) 0.0 12288.0 32768.0)
            )
        (go (method-of-object this explode))
        #t
-       )
-      ((lightjak-player-gun-attack? attack)
-       ((method-of-type shield-sphere shield-attack-handler) this arg0 arg1)
        )
       (else
         ;; The shield still absorbs and reacts to other attacks, but they do
@@ -208,10 +212,14 @@
    (on-screen-timer            time-frame   :offset 1080)
    (valid-ground-timer         time-frame)
    (knocked-focus-reset-timer  time-frame)
+   (next-attack-check          time-frame)
+   (stagger-resistant-until    time-frame)
+   (pursuing-focus?            symbol)
    )
   (:state-methods
     de-ambush
     hostile-stand
+    combat-flinch
     attack-close
     attack-throw
     shield-out
@@ -361,7 +369,7 @@
     :attack-damage 2
     :recover-gnd-collide-with (collide-spec backgnd crate obstacle hit-by-others-list pusher)
     :knocked-can-land-timeout (seconds 0.1)
-    :knocked-recover-timeout (seconds 2)
+    :knocked-recover-timeout (seconds 1)
     :ragdoll-blend-out-time (seconds 0.4)
     :ragdoll-rotate-velocity-mult 0.3
     :jump-height-min (meters 3)
@@ -1067,6 +1075,8 @@
 (defmethod get-damage-from-attack ((this dp-bipedal) (arg0 object) (arg1 event-message-block))
   "Compute hit point damage for an attack message."
   (let ((attack (the-as attack-info (-> arg1 param 1))))
+    (when (dp-bipedal-gun-dark-2-attack? attack)
+      (return 0.0))
     (when (and (= arg0 *target*)
                (nonzero? (-> *target* darkjak))
                (focus-test? *target* dark)
@@ -1078,7 +1088,7 @@
                     ((method-of-type nav-enemy get-damage-from-attack) this arg0 arg1))))
     (cond
       ((lightjak-player-gun-attack? (the-as attack-info (-> arg1 param 1)))
-       (* damage 2.0))
+       (* damage (lightjak-player-gun-damage-multiplier (the-as attack-info (-> arg1 param 1)))))
       ((darkjak-player-gun-attack? (the-as attack-info (-> arg1 param 1)))
        (* damage 0.25))
       (else
@@ -1337,6 +1347,7 @@
     (let ((gp-0 (new 'stack-no-clear 'vector)))
       (vector-copy! gp-0 (-> self root trans))
       (let ((s5-1 (vector-! (new 'stack-no-clear 'vector) (-> self root trans) (-> self focus-formation-source))))
+        (set! (-> s5-1 y) 0.0)
         (when (< 0.0 (vector-length s5-1))
           (dotimes (s4-0 (-> *dp-bipedal-formation-table* length))
             (let ((s2-0 (new 'stack-no-clear 'vector))
@@ -1346,7 +1357,7 @@
               (vector-rotate-y! s2-0 s2-0 (-> *dp-bipedal-formation-table* s4-0))
               ;; A closer combat ring reduces passive standing and makes groups
               ;; converge on Jak instead of holding a distant formation.
-              (vector-normalize! s2-0 32768.0)
+              (vector-xz-normalize! s2-0 (meters 5))
               (vector+! s3-0 (-> self focus-formation-source) s2-0)
               (when (and (closest-point-on-mesh (-> self nav) s3-0 s3-0 (the-as nav-poly #f))
                          (dp-bipedal-method-209 self s3-0 13977.6)
@@ -1374,7 +1385,9 @@
     )
   0
   (let ((a0-1 (-> self nav state))
-        (v1-4 (-> self formation-position))
+        (v1-4 (if (-> self pursuing-focus?)
+                  (-> self focus-pos)
+                  (-> self formation-position)))
         )
     (logclear! (-> a0-1 flags) (nav-state-flag directional-mode))
     (logior! (-> a0-1 flags) (nav-state-flag target-poly-dirty))
@@ -1386,21 +1399,45 @@
   (none)
   )
 
-(defbehavior dp-bipedal-attack-close-post dp-bipedal ()
-  (let ((v1-0 (new 'stack-no-clear 'inline-array 'vector 1)))
-    (when (closest-point-on-mesh (-> self nav) (-> v1-0 0) (-> self focus-pos) (the-as nav-poly #f))
-      (vector-seek!
-        (-> self root trans)
-        (-> self focus-pos)
-        (* (vector-length (ja-linear-vel 0)) (seconds-per-frame))
-        )
-      (move-to-ground self (meters 10) (meters 10) #t (-> self gnd-collide-with))
-      )
-    )
+(defun dp-bipedal-safe-lunge-distance ((this dp-bipedal) (direction vector) (distance float))
+  (when (and *target* (-> *target* control))
+    (let* ((body (-> this root trans))
+           (group (the-as collide-shape-prim-group (-> this root root-prim)))
+           ;; The first three primitives share an X/Z center and body radius.
+           ;; The root sphere is a broad-phase bound that also covers the hands.
+           (body-clearance (+ (-> group child 0 local-sphere w) (meters 0.15))))
+      (dotimes (index 5)
+        (let ((sphere (-> *target* control collision-spheres index)))
+          (when (and sphere
+                     (nonzero? (-> sphere prim-core collide-as))
+                     (logtest? (-> sphere prim-core action) (collide-action solid semi-solid)))
+            (let* ((center (-> sphere prim-core world-sphere))
+                   (dx (- (-> center x) (-> body x)))
+                   (dz (- (-> center z) (-> body z)))
+                   (along (+ (* dx (-> direction x)) (* dz (-> direction z))))
+                   (across (- (* dx (-> direction z)) (* dz (-> direction x))))
+                   (radius (+ body-clearance (-> center w)))
+                   (clearance (- (square radius) (square across))))
+              ;; Clip against the near edge of Jak's sphere. If Jak is already
+              ;; overlapping, stop motion toward him while permitting separation.
+              (when (and (> along 0.0) (>= clearance 0.0))
+                (set! distance (fmin distance (fmax 0.0 (- along (sqrtf clearance))))))))))))
+  distance)
+
+(defbehavior dp-bipedal-attack-close-post dp-bipedal ((direction vector))
+  (let ((distance (dp-bipedal-safe-lunge-distance
+                    self direction (* (vector-length (ja-linear-vel 0)) (seconds-per-frame)))))
+    (when (> distance 0.0)
+      (let ((dest (new 'stack-no-clear 'vector))
+            (on-mesh (new 'stack-no-clear 'vector)))
+        (vector+float*! dest (-> self root trans) direction distance)
+        (when (and (closest-point-on-mesh (-> self nav) on-mesh dest (the-as nav-poly #f))
+                   (<= (vector-vector-xz-distance on-mesh dest) (meters 0.15)))
+          ;; Keep the checked X/Z coordinates. Ground snapping changes only Y.
+          (move-to-point! (-> self root) dest)
+          (move-to-ground self (meters 10) (meters 10) #t (-> self gnd-collide-with))))))
   (nav-enemy-simple-post)
-  0
-  (none)
-  )
+  (none))
 
 ;; WARN: Return type mismatch object vs none.
 (defbehavior dp-bipedal-consider-attacks dp-bipedal ()
@@ -1412,18 +1449,8 @@
           )
       (b!
         (not (and s5-0
-                  (not (focus-test? s5-0 mech turret))
-                  (>= 13653.333 (acos (vector-dot (-> self focus-dir) (-> self rotation-matrix fvec))))
-                  (or (< (vector-vector-distance (-> gp-0 trans) (-> self focus-close-attack-pos)) 31948.799)
-                      (< (vector-dot
-                           (vector-! (new 'stack-no-clear 'vector) (-> self focus-close-attack-pos) (-> gp-0 trans))
-                           (-> self rotation-matrix fvec)
-                           )
-                         0.0
-                         )
-                      )
-                  )
-             )
+                  (not (focus-test? s5-0 turret))
+                  (focus-close? self)))
         cfg-20
         :delay (empty-form)
         )
@@ -1811,9 +1838,10 @@
           (t9-0)
           )
       )
-    (if (focus-close? self)
-        (go-virtual attack-close)
-        )
+    (when (focus-close? self)
+      (set! (-> self pursuing-focus?) #f)
+      (go-virtual attack-close))
+
     (when (time-elapsed? (-> self state-time) (seconds 0.05))
       (let ((v1-25 (new 'stack-no-clear 'inline-array 'vector 1)))
         (let ((a2-0 (-> self nav state)))
@@ -1849,6 +1877,8 @@
   :event enemy-event-handler
   :enter (behavior ()
     (nav-enemy-method-173 self)
+    (set! (-> self pursuing-focus?) #f)
+    (set-time! (-> self next-attack-check))
     )
   :trans (behavior ()
     ((-> (method-of-type nav-enemy hostile) trans))
@@ -1861,30 +1891,28 @@
                )
       (go-virtual shield-out)
       )
-    (if (< 49152.0 (vector-vector-xz-distance (-> self root trans) (-> self formation-position)))
-        (go-virtual hostile)
-        )
-    )
+    (when (>= (current-time) (-> self next-attack-check))
+      (set! (-> self next-attack-check) (+ (current-time) (seconds 0.2)))
+      (dp-bipedal-consider-attacks)
+      (let ((count (-> self state-stack length)))
+        (cond
+          ((> count 0)
+           (let ((attack (-> self state-stack (- count 1))))
+             (+! (-> self state-stack length) -1)
+             (go (the-as (state dp-bipedal) attack))))
+          ;; Leave enough room to turn in place when already next to the target.
+          ((and (get-focus! self)
+                (> (vector-vector-xz-distance (-> self root trans) (-> self focus-pos)) (meters 1)))
+           (set! (-> self pursuing-focus?) #t)
+           (go-virtual hostile))))))
   :code (behavior ()
     (ja-channel-push! 1 (seconds 0.2))
     (until #f
       (ja-no-eval :group! dp-bipedal-idle0-ja :num! (seek!) :frame-num 0.0)
       (until (ja-done? 0)
-        (dp-bipedal-consider-attacks)
         (suspend)
-        (ja :num! (seek!))
-        )
-      (let ((v1-25 (-> self state-stack length)))
-        (when (> v1-25 0)
-          (let ((v1-29 (-> self state-stack (+ v1-25 -1))))
-            (+! (-> self state-stack length) -1)
-            (go (the-as (state dp-bipedal) v1-29))
-            )
-          )
-        )
-      )
-    #f
-    )
+        (ja :num! (seek!))))
+    #f)
   :post (behavior ()
     (seek-to-point-toward-point!
       (-> self root)
@@ -2063,10 +2091,7 @@
   :virtual #t
   :event enemy-event-handler
   :enter (behavior ()
-    (set-collide-spec! self #t)
     (logior! (-> self enemy-flags) (enemy-flag lock-focus))
-    (set! (-> self root penetrate-using) (penetrate generic-attack lunge))
-    (reset-penetrate-later! self)
     (let* ((v1-7 *game-info*)
            (v0-2 (+ (-> v1-7 attack-id) 1))
            )
@@ -2081,9 +2106,7 @@
         (logclear! (-> self focus-status) (focus-status dangerous))
         )
     (set-collide-spec! self #f)
-    )
-  :trans (behavior ()
-    (reset-penetrate-later! self)
+    (logclear! (-> self root penetrate-using) (penetrate generic-attack lunge))
     )
   :code (behavior ()
     (ja-channel-push! 1 (seconds 0.05))
@@ -2091,20 +2114,31 @@
       (set! (-> v1-0 enemy-flags) (the-as enemy-flag (logior (enemy-flag ef38) (-> v1-0 enemy-flags))))
       )
     0
-    (ja-no-eval :group! dp-bipedal-attack-close0-start-ja :num! (seek! max 1.3) :frame-num 0.0)
-    (until (ja-done? 0)
-      (seek! (-> self effect-rate) 0.2 (seconds-per-frame))
-      (dp-bipedal-attack-close-post)
-      (suspend)
-      (ja :num! (seek! max 1.3))
-      )
-    (logior! (-> self focus-status) (focus-status dangerous))
-    (ja-no-eval :group! dp-bipedal-attack-close0-middle-ja :num! (seek! max 1.3) :frame-num 0.0)
-    (until (ja-done? 0)
-      (dp-bipedal-attack-close-post)
-      (suspend)
-      (ja :num! (seek! max 1.3))
-      )
+    (let ((direction (new 'stack-no-clear 'vector)))
+      (ja-no-eval :group! dp-bipedal-attack-close0-start-ja :num! (seek! max 1.3) :frame-num 0.0)
+      (until (ja-done? 0)
+        (seek! (-> self effect-rate) 0.2 (seconds-per-frame))
+        (seek-to-point-toward-point!
+          (-> self root) (-> self focus-pos) (-> self nav max-rotation-rate) (seconds 0.02))
+        (vector-z-quaternion! direction (-> self root quat))
+        (set! (-> direction y) 0.0)
+        (vector-xz-normalize! direction 1.0)
+        (dp-bipedal-attack-close-post direction)
+        (suspend)
+        (ja :num! (seek! max 1.3)))
+      ;; Capture the final wind-up heading for the full strike.
+      (logior! (-> self focus-status) (focus-status dangerous))
+      (set! (-> self root penetrate-using) (penetrate generic-attack lunge))
+      (set-collide-spec! self #t)
+      (ja-no-eval :group! dp-bipedal-attack-close0-middle-ja :num! (seek! max 1.3) :frame-num 0.0)
+      (until (ja-done? 0)
+        (reset-penetrate-later! self)
+        (dp-bipedal-attack-close-post direction)
+        (suspend)
+        (ja :num! (seek! max 1.3))))
+    (set-collide-spec! self #f)
+    (logclear! (-> self root penetrate-using) (penetrate generic-attack lunge))
+    (logclear! (-> self focus-status) (focus-status dangerous))
     (let ((v1-53 self))
       (set! (-> v1-53 enemy-flags) (the-as enemy-flag (logclear (-> v1-53 enemy-flags) (enemy-flag ef38))))
       )
@@ -2126,18 +2160,6 @@
         (go-virtual shield-out)
         (go-hostile self)
         )
-    )
-  :post (behavior ()
-    (let ((a0-0 self))
-      (if (logtest? (enemy-flag ef38) (-> a0-0 enemy-flags))
-          (seek-to-point-toward-point!
-            (-> self root)
-            (-> self focus-pos)
-            (-> self nav max-rotation-rate)
-            (seconds 0.02)
-            )
-          )
-      )
     )
   )
 
@@ -2175,6 +2197,18 @@
     (nav-enemy-simple-post)
     )
   )
+
+(defstate combat-flinch (dp-bipedal)
+  :virtual #t
+  :event enemy-event-handler
+  :enter (behavior ()
+    (ja-channel-push! 1 (seconds 0.04))
+    (ja-no-eval :group! dp-bipedal-knocked-yellow-left-ja :num! (seek!) :frame-num 0.0))
+  :code (behavior ()
+    (suspend-for (seconds 0.12)
+      (ja :num! (seek!)))
+    (go-hostile self))
+  :post nav-enemy-simple-post)
 
 (defstate knocked (dp-bipedal)
   :virtual #t
@@ -2214,6 +2248,15 @@
     )
   )
 
+(defbehavior dp-bipedal-finish-knocked-recovery dp-bipedal ()
+  (if (out-of-bounds? self)
+      (go-die self)
+      (begin
+        (set! (-> self stagger-resistant-until) (+ (current-time) (seconds 1)))
+        (logclear! (-> self focus-status) (focus-status ignore))
+        (go-hostile self)))
+  (none))
+
 (defstate knocked-recover (dp-bipedal)
   :virtual #t
   :trans (behavior ()
@@ -2222,6 +2265,12 @@
              )
         (go-die self)
         )
+    ;; A grounded survivor can resume combat even if residual movement
+    ;; prevents the ordinary settle check from completing.
+    (when (and (time-elapsed? (-> self state-time) (-> self enemy-info knocked-recover-timeout))
+               (not (handle->process (-> self ragdoll-proc)))
+               (logtest? (-> self root status) (collide-status on-surface)))
+      (dp-bipedal-finish-knocked-recovery))
     )
   :code (behavior ()
     (local-vars (v1-31 symbol) (v1-72 symbol))
@@ -2257,10 +2306,7 @@
           )
         )
       )
-    (if (out-of-bounds? self)
-        (go-die self)
-        (go-hostile self)
-        )
+    (dp-bipedal-finish-knocked-recovery)
     )
   :post (behavior ()
     (seek! (-> self effect-rate) 0.0 (seconds-per-frame))
@@ -2754,16 +2800,18 @@
          (a0-1 (-> (the-as collide-shape-prim-group a2-0) child 3))
          (v1-3 (-> (the-as collide-shape-prim-group a2-0) child 4))
          )
+    ;; The hands report attack contacts. The body primitives handle blocking.
+    (let ((radius (if arg0 24576.0 17408.0)))
+      (set! (-> a2-0 local-sphere w) radius)
+      (set! (-> a2-0 prim-core world-sphere w) radius))
     (cond
       (arg0
-        (set! (-> a2-0 local-sphere w) 24576.0)
-        (set! (-> a0-1 prim-core action) (collide-action solid deadly))
+        (set! (-> a0-1 prim-core action) (collide-action deadly))
         (set! (-> a0-1 prim-core collide-with) (collide-spec jak bot crate player-list))
-        (set! (-> v1-3 prim-core action) (collide-action solid deadly))
+        (set! (-> v1-3 prim-core action) (collide-action deadly))
         (set! (-> v1-3 prim-core collide-with) (collide-spec jak bot crate player-list))
         )
       (else
-        (set! (-> a2-0 local-sphere w) 17408.0)
         (set! (-> a0-1 prim-core action) (collide-action))
         (set! (-> a0-1 prim-core collide-with) (collide-spec))
         (set! (-> v1-3 prim-core action) (collide-action))
@@ -3139,25 +3187,7 @@
   )
 
 (defmethod go-gun-dark-2-stretch ((this dp-bipedal))
-  "Go to the gun-dark-2-stretch state."
-  (with-pp
-    (let ((a1-0 (new 'stack-no-clear 'event-message-block)))
-      (set! (-> a1-0 from) (process->ppointer pp))
-      (set! (-> a1-0 num-params) 0)
-      (set! (-> a1-0 message) 'abort)
-      (let ((t9-0 send-event-function)
-            (v1-2 (-> this turret-entity))
-            )
-        (t9-0
-          (if v1-2
-              (-> v1-2 extra process)
-              )
-          a1-0
-          )
-        )
-      )
-    ((method-of-type nav-enemy go-gun-dark-2-stretch) this)
-    )
+  (none)
   )
 
 (defmethod event-handler ((this dp-bipedal) (arg0 process) (arg1 int) (arg2 symbol) (arg3 event-message-block))
@@ -3165,11 +3195,12 @@
   (case arg2
     (('attack 'attack-no-avoid 'attack-invinc)
      (cond
+       ((dp-bipedal-gun-dark-2-attack? (the-as attack-info (-> arg3 param 1))) #t)
        ;; Light Shield can hurt only these Metal Heads.  Reduce its shove while
        ;; preserving its normal collision and hit animation.
        ((and (= arg0 *target*) (nonzero? (-> *target* lightjak shield-start-time)))
         (let ((attack (the-as attack-info (-> arg3 param 1))))
-          (set! (-> attack damage) 2.0)
+          (set! (-> attack damage) 10.0)
           (set! (-> attack shove-back) (* (-> attack shove-back) 0.6))
           (set! (-> attack shove-up) (* (-> attack shove-up) 0.6))
           ((method-of-type nav-enemy event-handler) this arg0 arg1 arg2 arg3)
@@ -3213,38 +3244,51 @@
        )
      )
     (('hit 'hit-knocked 'hit-flinch)
-     (logclear! (-> this mask) (process-mask actor-pause))
-     (logclear! (-> this focus-status) (focus-status dangerous))
-     (logclear! (-> this enemy-flags) (enemy-flag use-notice-distance))
-     (logior! (-> this enemy-flags) (enemy-flag alert))
-     (logior! (-> this focus-status) (focus-status hit))
-     (if (= (-> this hit-points) 0.0)
-         (logior! (-> this focus-status) (focus-status dead))
-         )
-     (logclear! (-> this enemy-flags) (enemy-flag lock-focus))
-     (focus-on-attacker! this)
-     (logior! (-> this enemy-flags) (enemy-flag lock-focus))
-     (process-contact-action arg0)
-     (send-event arg0 'get-attack-count 1)
-     (freeze-hit-begin)
-     (let ((a1-4 (new 'stack-no-clear 'event-message-block)))
-       (set! (-> a1-4 from) (process->ppointer self))
-       (set! (-> a1-4 num-params) 0)
-       (set! (-> a1-4 message) 'abort)
-       (let ((t9-4 send-event-function)
-             (v1-27 (-> this turret-entity))
-             )
-         (t9-4
-           (if v1-27
-               (-> v1-27 extra process)
-               )
-           a1-4
-           )
-         )
-       )
-     (go (method-of-object this knocked))
-     #t
-     )
+     (let* ((incoming (-> this incoming))
+            (penetration (-> incoming penetrate-using))
+            (lethal? (>= 0.0 (-> this hit-points)))
+            (heavy? (and (!= arg2 'hit-flinch)
+                         (or (logtest? penetration
+                                       (penetrate uppercut flop vehicle mech mech-punch mech-bonk
+                                                  dark-bomb dark-smack explode jak-red-shot
+                                                  jak-red-shockwave jak-blue-shot))
+                             (and (= arg2 'hit-knocked)
+                                  (not (logtest? penetration
+                                                 (penetrate punch spin roll dark-punch touch generic-attack lunge)))))))
+            (reaction-state (if (-> this next-state) (-> this next-state name) #f)))
+       (process-contact-action arg0)
+       (send-event arg0 'get-attack-count 1)
+       ;; Damage has already been applied by the inherited attack handler.
+       (when (or lethal?
+                 (and (>= (current-time) (-> this stagger-resistant-until))
+                      (or heavy?
+                          (not (case reaction-state
+                                 (('combat-flinch 'knocked 'knocked-recover
+                                   'shield-out 'shield-idle 'shield-in 'shield-explode
+                                   'turret-get-on 'turret-active 'turret-active-shoot
+                                   'turret-getting-off 'turret-get-off) #t)
+                                 (else #f))))))
+         (logclear! (-> this mask) (process-mask actor-pause))
+         (logclear! (-> this focus-status) (focus-status dangerous))
+         (logclear! (-> this enemy-flags) (enemy-flag use-notice-distance lock-focus))
+         (logior! (-> this enemy-flags) (enemy-flag alert))
+         (focus-on-attacker! this)
+         (set! (-> this pursuing-focus?) #f)
+         (if (or lethal? heavy?)
+             (begin
+               (logior! (-> this focus-status) (focus-status hit))
+               (when lethal?
+                 (logior! (-> this focus-status) (focus-status dead)))
+               (logior! (-> this enemy-flags) (enemy-flag lock-focus))
+               (freeze-hit-begin)
+               (let ((turret (-> this turret-entity)))
+                 (when turret
+                   (send-event (-> turret extra process) 'abort)))
+               (go (method-of-object this knocked)))
+             (begin
+               (play-damage-or-death-sound this 0)
+               (go (method-of-object this combat-flinch))))))
+     #t)
     (('impact-impulse)
      (let ((v1-32 (the-as object (-> arg3 param 0))))
        (when (< 4096.0 (-> (the-as rigid-body-impact v1-32) impulse))
@@ -3342,6 +3386,9 @@
       (logior! (-> this focus collide-with) (collide-spec civilian hit-by-others-list))
       )
   (set-time! (-> this on-screen-timer))
+  (set! (-> this next-attack-check) 0)
+  (set! (-> this stagger-resistant-until) 0)
+  (set! (-> this pursuing-focus?) #f)
   (set! (-> this minimap) #f)
   (set-time! (-> this valid-ground-timer))
   0

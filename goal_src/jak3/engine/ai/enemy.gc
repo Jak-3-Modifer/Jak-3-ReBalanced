@@ -8,6 +8,8 @@
 ;; DECOMP BEGINS
 
 (define-extern enemy-red1-burst-flinch (state enemy))
+(define-extern *hero-mine-trick-state* symbol)
+(define-extern *hero-mine-ring-active?* symbol)
 
 (defmethod copy-enemy-info! ((this enemy-info) (arg0 enemy-info))
   (mem-copy! (&-> this type) (&-> arg0 type) 420)
@@ -117,6 +119,14 @@
 (defmethod run-logic? ((this enemy))
   "Should this process be run? Checked by execute-process-tree."
   (cond
+    ((and (or *hero-mine-ring-active?*
+              (= *hero-mine-trick-state* 'loading)
+              (= *hero-mine-trick-state* 'active)
+              (= *hero-mine-trick-state* 'failed)
+              (= *hero-mine-trick-state* 'decision))
+          (-> this level)
+          (= (-> this level info taskname) 'mine))
+     #f)
     ((logtest? (-> this mask) (process-mask actor-pause))
      (let ((gp-0 (-> this draw)))
        (or (and (nonzero? gp-0)
@@ -2170,6 +2180,17 @@
            (and (= (-> arg0 mode) 'eco-red)
                 (= (handle->process (-> arg0 attacker)) *target*)))
        )
+  )
+
+(defun lightjak-player-gun-damage-multiplier ((attack attack-info))
+  (cond
+    ((not (lightjak-player-gun-attack? attack)) 1.0)
+    ((or (logtest? (penetrate jak-yellow-shot jak-red-shot jak-red-shockwave jak-blue-shot)
+                   (-> attack penetrate-using))
+         (and (= (-> attack mode) 'eco-red)
+              (= (handle->process (-> attack attacker)) *target*)))
+     4.0)
+    (else 2.0))
   )
 
 (defun darkjak-player-gun-attack? ((attack attack-info))

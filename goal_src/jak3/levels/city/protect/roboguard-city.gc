@@ -1905,7 +1905,7 @@
       (let ((gp-0 (new 'stack-no-clear 'explosion-init-params)))
         (vector-copy! (-> gp-0 spawn-point) (-> self root trans))
         (quaternion-identity! (-> gp-0 spawn-quat))
-        (set! (-> gp-0 radius) (meters 5))
+        (set! (-> gp-0 radius) (meters 3))
         (set! (-> gp-0 scale) 1.0)
         (set! (-> gp-0 group) group-kg-explosion)
         (set! (-> gp-0 collide-with)

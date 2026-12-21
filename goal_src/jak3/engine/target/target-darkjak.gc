@@ -759,6 +759,14 @@
        )
      (target-danger-set! (-> self control danger-mode) #f)
      (update-transforms (-> self control))
+     (when (and (not (paused?))
+                (-> self next-state)
+                (= (-> self next-state name) 'target-walk)
+                (> (-> *cpad-list* cpads (-> self control cpad number) stick0-speed) 0.0)
+                (not (logtest? (-> self darkjak stage) (darkjak-stage force-on endless-dark))))
+       ;; Use the player's current capacity so upgrades keep the same walking duration.
+       (seek! (-> self game eco-pill-dark) 0.0
+              (* (/ (get-dark-eco-capacity (-> self game)) 60.0) (seconds-per-frame))))
      (if (and (or (< (-> self game eco-pill-dark) 1.0)
                   (or (not (logtest? (the-as game-feature (logand (game-feature darkjak) (-> *setting-control* user-current features)))
                                      (-> self game features)

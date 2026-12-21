@@ -10,6 +10,8 @@
 (define-extern *protect-terry-handle* handle)
 
 (define *protect-spawning-terry?* #f)
+(define *protect-hq-return-deadline* 0)
+(define *protect-hq-slum-wall* (the-as handle #f))
 
 ;; Direct health values for the fixed-layout Protect HQ boss HUD.
 (define *protect-terry-hud-hit-points-max* 250.0)
@@ -103,6 +105,7 @@
     )
   (set-setting! 'extra-bank '((cityhq3 citykg)) 0.0 0)
   (set! (-> this spawn-index) 0)
+  (set! *protect-hq-return-deadline* 0)
   (set! *protect-terry-handle* (the-as handle #f))
   (set! *protect-spawning-terry?* #f)
   (set! *protect-terry-defeated?* #f)
@@ -255,6 +258,36 @@
   (new 'static 'boxed-array :type vector (new 'static 'vector :x 2304696.2 :y 40345.6 :z -2179358.8 :w 1.0))
   )
 
+(defun protect-hq-update-return-timer! ((mission task-manager-protect-hq))
+  (when (and *target* (= *master-mode* 'game) (not (paused?)) (not (movie?))
+             (not (focus-test? *target* dead teleporting grabbed))
+             (not *protect-terry-defeated?*))
+    (let ((level (-> *target* current-level))
+          (slum-c (level-get *level* 'ctyslumc))
+          (hq (level-get *level* 'freehq))
+          (now (-> *display* game-clock frame-counter)))
+      (cond
+        ;; Current-level can prefer the streaming nickname or checkpoint.
+        ((or (and slum-c (= (-> slum-c status) 'active) (-> slum-c inside-boxes?))
+             (and hq (= (-> hq status) 'active) (-> hq inside-boxes?)))
+         (set! *protect-hq-return-deadline* 0))
+        (else
+         (when (and level (not (logtest? (-> level info level-flags) (level-flags not-physical)))
+                    (zero? *protect-hq-return-deadline*))
+           (set! *protect-hq-return-deadline* (+ now (seconds 20))))
+         (when (nonzero? *protect-hq-return-deadline*)
+           (let ((remaining (- *protect-hq-return-deadline* now)))
+             (if (<= remaining 0)
+                 (send-event mission 'fail)
+                 (let ((font (new 'stack 'font-context *font-default-matrix* 36 98 0.0
+                                  (font-color yellow) (font-flags middle shadow kerning large))))
+                   (set-width! font 440)
+                   (set-scale! font 0.55)
+                   (format (clear *temp-string*) "Return to HQ  ~D"
+                           (/ (+ remaining (- (seconds 1) 1)) (seconds 1)))
+                   (print-game-text *temp-string* font #f 44 (bucket-id hud-draw-hud-alpha))))))))))
+  (none))
+
 (defstate fight-gunship (task-manager-protect-hq)
   :virtual #t
   :event (behavior ((proc process) (argc int) (message symbol) (block event-message-block))
@@ -276,9 +309,7 @@
       )
     )
   :trans (behavior ()
-    (if (< 1228800.0 (vector-vector-xz-distance (target-pos 0) (-> *gunship-start-positions* 0)))
-        (send-event self 'fail)
-        )
+    (protect-hq-update-return-timer! self)
     ((-> (method-of-type task-manager active) trans))
     (dotimes (gp-1 (-> self spawn-records length))
       (check-inactive (-> self spawn-records gp-1))
@@ -351,6 +382,15 @@
     )
   )
 
+(defun protect-hq-clear-slum-wall! ()
+  (let ((wall (as-type (handle->process *protect-hq-slum-wall*) process-drawable)))
+    (when wall
+      (cleanup-for-death wall)
+      (deactivate wall)))
+  (set! *protect-hq-slum-wall* (the-as handle #f))
+  (none)
+  )
+
 (defstate wait-finish (task-manager-protect-hq)
   :virtual #t
   :event task-manager-event-handler
@@ -379,14 +419,31 @@
           )
     )
   :trans (behavior ()
+    (protect-hq-update-return-timer! self)
     ((-> (method-of-type task-manager active) trans))
     )
   :code (behavior ()
     ;; Terry's death state sets this flag. Transport destruction and pooled
     ;; process-handle changes cannot complete the mission anymore.
-    (until *protect-terry-defeated?*
-      (suspend)
-      )
+    (let ((almost-there-played? #f))
+      (until *protect-terry-defeated?*
+        (unless almost-there-played?
+          (let ((terry (as-type (handle->process *protect-terry-handle*) roboguard-city)))
+            (when (and terry *target*
+                       (> (-> terry hit-points) 0.0)
+                       (<= (-> terry hit-points) 50.0))
+              (set! almost-there-played? #t)
+              (talker-spawn-func
+                (new 'static 'talker-speech-class
+                  :name "dax198"
+                  :channel (gui-channel daxter)
+                  :speech #x6
+                  :neg #x1
+                  :on-close #f
+                  :camera #f)
+                *entity-pool* (target-pos 0) (the-as region #f)))))
+        (suspend)))
+    (protect-hq-clear-slum-wall!)
     (when (handle->process (-> self hud-counter))
       (send-event (handle->process (-> self hud-counter)) 'hide-and-die)
       (set! (-> self hud-counter) (the-as handle #f))
@@ -437,9 +494,7 @@
       )
     )
   :trans (behavior ()
-    (if (< 1228800.0 (vector-vector-xz-distance (target-pos 0) (-> *gunship-start-positions* 0)))
-        (send-event self 'fail)
-        )
+    (protect-hq-update-return-timer! self)
     ((-> (method-of-type task-manager active) trans))
     (dotimes (gp-1 (-> self spawn-records length))
       (check-inactive (-> self spawn-records gp-1))
@@ -518,6 +573,26 @@
       (send-event (handle->process v1-21) 'traffic-activate gp-0 *traffic-engine*)
       (when *protect-spawning-terry?*
         (set! *protect-terry-handle* v1-21)
+        (when (and (handle->process v1-21)
+                   (not (handle->process *protect-hq-slum-wall*))
+                   (art-group-get-by-name *level* "skel-security-wall" (the-as (pointer level) #f)))
+          (set! *protect-hq-slum-wall*
+                (spawn-security-wall
+                  this
+                  (new 'static 'vector :x (meters 474.88) :y (meters -6.0) :z (meters -365.50) :w 1.0)
+                  (new 'static 'vector :x (meters 474.39) :y (meters -6.95) :z (meters -311.63) :w 1.0)
+                  (meters 30) #f)))
+        (when (handle->process v1-21)
+          (let ((game *game-info*)
+                (features (-> *game-info* features)))
+            (when (logtest? features (game-feature gun-yellow-1 gun-yellow-2 gun-yellow-3))
+              (set! (-> game gun-ammo 0) (get-max-ammo-for-gun game (pickup-type ammo-yellow))))
+            (when (logtest? features (game-feature gun-red-1 gun-red-2 gun-red-3))
+              (set! (-> game gun-ammo 1) (get-max-ammo-for-gun game (pickup-type ammo-red))))
+            (when (logtest? features (game-feature gun-blue-1 gun-blue-2 gun-blue-3))
+              (set! (-> game gun-ammo 2) (get-max-ammo-for-gun game (pickup-type ammo-blue))))
+            (when (logtest? features (game-feature gun-dark-1 gun-dark-2 gun-dark-3))
+              (set! (-> game gun-ammo 3) (get-max-ammo-for-gun game (pickup-type ammo-dark))))))
         )
       )
     )
@@ -631,13 +706,13 @@
           )
         )
       )
-    ;; New Haven Protect HQ crates spawn 50% random ammo and 50% light eco pill.
+    ;; Protect HQ crates drop 60% random ammo and 40% Light Eco.
     (let* ((v1-23 (/ (the-as int (rand-uint31-gen *random-generator*)) 256))
            (v1-24 (the-as number (logior #x3f800000 v1-23)))
            )
-(if (< (+ -1.0 (the-as float v1-24)) 0.4)
+      (if (< (+ -1.0 (the-as float v1-24)) 0.6)
            (begin
-             ;; 40% chance for random ammo
+             ;; 60% chance for random ammo
              (set! (-> s4-0 pickup-type) (pickup-type ammo-random))
              (let ((f30-0 (get-protect-suck-t)))
                (set! (-> s4-0 pickup-spawn-amount) (the float (the int (lerp 1.0 3.0 f30-0))))
@@ -645,7 +720,7 @@
                )
              )
            (begin
-             ;; 60% chance for light eco pill
+             ;; 40% chance for light eco pill
              (set! (-> s4-0 pickup-type) (pickup-type eco-pill-light))
              (set! (-> s4-0 pickup-amount) 1.0)
              (set! (-> s4-0 pickup-spawn-amount) 1.0)
@@ -694,6 +769,8 @@
 
 ;; WARN: Return type mismatch object vs none.
 (defmethod task-manager-method-25 ((this task-manager-protect-hq))
+  (protect-hq-clear-slum-wall!)
+  (set! *protect-hq-return-deadline* 0)
   (set! *protect-terry-handle* (the-as handle #f))
   (set-time-for-random-weather! *mood-control* 0.0 0.0)
   (send-event (ppointer->process *time-of-day*) 'change 'ratio 1.0)

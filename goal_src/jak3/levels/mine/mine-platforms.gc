@@ -240,6 +240,8 @@
   (art-group-get-by-name *level* "skel-min-moving-plat" (the-as (pointer level) #f))
   )
 
+(define-extern *hero-mine-ring-active?* symbol)
+
 (define *hero-mine-engine-power-grace* (the-as time-frame (seconds 2)))
 
 (defun hero-mine-engine-platform? ((this min-moving-plat))
@@ -361,7 +363,13 @@
       )
     (plat-event proc argc message block)
     )
-  :trans plat-trans
+  :trans (behavior ()
+    (when *hero-mine-ring-active?*
+      ;; A negative pulse marks a temporary challenge activation.
+      (set! (-> self hero-pulse-until) (the-as time-frame -1))
+      (sync-now! (-> self sync) 0.6)
+      (go-virtual active))
+    (plat-trans))
   :code sleep-code
   :post plat-post
   )
@@ -473,8 +481,9 @@
       (set! (-> self last-frame) f30-0)
       )
     (when (and (not (hero-mine-engine-platform? self))
-               (nonzero? (-> self hero-pulse-until))
-               (>= (current-time) (-> self hero-pulse-until))
+               (or (and (< (-> self hero-pulse-until) 0) (not *hero-mine-ring-active?*))
+                   (and (> (-> self hero-pulse-until) 0)
+                        (>= (current-time) (-> self hero-pulse-until))))
                )
       (set! (-> self hero-pulse-until) (the-as time-frame 0))
       (go-virtual idle)
@@ -484,7 +493,7 @@
   :code (behavior ()
     ;; Engine-powered platforms must never persist an automatic activation.
     ;; Also gate previously activated/save-restored platforms below.
-    (unless (hero-mine-engine-platform? self)
+    (unless (or (hero-mine-engine-platform? self) (< (-> self hero-pulse-until) 0))
       (process-entity-status! self (entity-perm-status subtask-complete) #t))
     ;; Normal level scripting keeps its original start delay. Hero platforms
     ;; instead gate animation advancement on fresh engine hits below.
@@ -517,7 +526,8 @@
                     (let* ((frames (the float (ja-num-frames 0)))
                            (next (ja-frame-num 0)))
                       (when (and (not (paused?))
-                                 (< (current-time) (-> self hero-pulse-until)))
+                                 (or *hero-mine-ring-active?*
+                                     (< (current-time) (-> self hero-pulse-until))))
                         (+! next (/ (* frames 300.0 (seconds-per-frame))
                                     (the float (-> self sync period)))))
                       (if (>= next frames) (- next frames) next))
@@ -698,7 +708,8 @@
     (until #f
       (unless (hero-mine-blue-rotating-plat? self) (go-virtual idle))
       (if (and (not (paused?))
-               (not (time-elapsed? (-> self state-time) *hero-mine-rotating-power-duration*)))
+               (or *hero-mine-ring-active?*
+                   (not (time-elapsed? (-> self state-time) *hero-mine-rotating-power-duration*))))
           (let* ((frames (the float (ja-num-frames 0)))
                  ;; Preserve these platforms' existing reverse rotation.
                  (next (- (ja-frame-num 0)
@@ -2284,7 +2295,8 @@
   )
 
 (deftype min-elevator (elevator)
-  ()
+  ((guard-descent-started? symbol)
+   (guard-last-kill-mask int32))
   )
 
 
@@ -2293,6 +2305,47 @@
               :bounds (static-spherem 0 0 0 11)
               :origin-joint-index 3
               )
+
+(defbehavior min-elevator-check-guard-descent min-elevator ()
+  (when (and (not (-> self guard-descent-started?))
+             (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+             (string= (-> self name) "min-elevator-6"))
+    (let ((kills (mine-elevator-guard-kill-mask)))
+      (when (!= kills (-> self guard-last-kill-mask))
+        (set! (-> self guard-last-kill-mask) kills)
+        (format 0 "[mine-elevator-6] kills=#x~X path=~A current=~F bottom=~F flags=#x~X~%"
+                kills (if (-> self path-seq) #t #f)
+                (-> self move-pos 1) (-> self bottom-top 0) (-> self params flags)))
+      (when (and (= kills #x1f)
+                 (-> self path-seq)
+                 (mine-elevator-player-standing-on? self))
+        (set! (-> self guard-descent-started?) #t)
+        (logclear! (-> self params flags) (elevator-flags dormant))
+        (when (!= (-> self move-pos 1) (-> self bottom-top 0))
+          (set! (-> self move-pos 0) (-> self move-pos 1))
+          (set! (-> self move-pos 1) (-> self bottom-top 0))
+          (logior! (-> self elevator-status) (elevator-status waiting-to-descend))
+          (format 0 "[mine-elevator-6] starting descent~%")
+          (go-virtual running)))))
+  (none))
+
+(defstate dormant (min-elevator)
+  :virtual #t
+  :trans (behavior ()
+    (min-elevator-check-guard-descent)
+    ((-> (method-of-type elevator dormant) trans))))
+
+(defstate waiting (min-elevator)
+  :virtual #t
+  :trans (behavior ()
+    (min-elevator-check-guard-descent)
+    ((-> (method-of-type elevator waiting) trans))))
+
+(defstate arrived (min-elevator)
+  :virtual #t
+  :trans (behavior ()
+    (min-elevator-check-guard-descent)
+    ((-> (method-of-type elevator arrived) trans))))
 
 (defstate running (min-elevator)
   :virtual #t
@@ -2359,6 +2412,12 @@
   )
 
 (defmethod base-plat-method-34 ((this min-elevator))
+  (set! (-> this guard-descent-started?) #f)
+  (set! (-> this guard-last-kill-mask) -1)
+  (when (and (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+             (-> this entity)
+             (= (-> this entity aid) #xa419))
+    (format 0 "[mine-elevator-6] initialized as ~A~%" (-> this name)))
   (setup-masks (-> this draw) 1 2)
   (set! (-> this bounce-scale) 0.0)
   (set! (-> this sound-running-loop) (static-sound-spec "min-elevator" :group 0))

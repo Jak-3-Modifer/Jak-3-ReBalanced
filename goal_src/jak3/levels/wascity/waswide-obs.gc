@@ -1037,7 +1037,12 @@
       (else (if (= (-> *hero-chess-board* 64) 1) 1 0))))
   (none))
 
+(define *hero-chess-capture-orbs* 0)
+(define *hero-chess-win-artifact-tier* 0)
+
 (defun hero-chess-new! ()
+  (set! *hero-chess-capture-orbs* 0)
+  (set! *hero-chess-win-artifact-tier* 0)
   (dotimes (i 69) (set! (-> *hero-chess-board* i) 0))
   (dotimes (i 8)
     (let ((p (case i ((0 7) 4) ((1 6) 2) ((2 5) 3) ((3) 5) (else 6))))
@@ -1058,11 +1063,44 @@
   (hero-chess-result!)
   (none))
 
+(defun hero-chess-sfx! ((path string))
+  (let ((volume (if (or (string= path "sfx/chess_eat.flac")
+                        (string= path "sfx/chess_eat_2.flac"))
+                    30.0
+                    100.0)))
+    (play-sound-file path (the int (* volume (-> *setting-control* user-current sfx-volume)))))
+  (none))
+
 (defun hero-chess-commit! ((move int))
-  (hero-chess-make! *hero-chess-board* move)
+  (let* ((from (mod move 64))
+         (to (mod (/ move 64) 64))
+         (player? (= (-> *hero-chess-board* 64) 1))
+         (captured (if (and (= (abs (-> *hero-chess-board* from)) 1)
+                            (= to (-> *hero-chess-board* 66)))
+                       1
+                       (abs (-> *hero-chess-board* to))))
+         (capture? (!= captured 0)))
+    (hero-chess-make! *hero-chess-board* move)
+    (let ((points (case captured ((1) 1) ((2 3) 3) ((4) 5) ((5) 9) (else 0))))
+      (+! *hero-chess-capture-orbs* (if player? points (- points))))
+    (hero-chess-sfx!
+      (if player?
+          (if capture? "sfx/chess_eat.flac" "sfx/chess_player_move.flac")
+          (if capture? "sfx/chess_eat_2.flac" "sfx/chess_enemy_move.flac"))))
   (set! *hero-chess-count* (hero-chess-generate *hero-chess-board* *hero-chess-moves*))
   (hero-chess-record!)
   (hero-chess-result!)
+  ;; A committed checkmate is the only path that pays the match reward.
+  (when (and (= *hero-chess-status* 2) (zero? *hero-chess-win-artifact-tier*))
+    (set! *hero-chess-capture-orbs* (max 0 *hero-chess-capture-orbs*))
+    (let ((tier (rand-vu-int-count 3)))
+      (set! *hero-chess-win-artifact-tier* (+ tier 1))
+      (when (< (-> *game-info* hero-artifacts tier) #xffffffff)
+        (+! (-> *game-info* hero-artifacts tier) 1))
+      (when (> *hero-chess-capture-orbs* 0)
+        (give *game-info* 'skill (the float *hero-chess-capture-orbs*) (the-as handle #f))
+        (ready-hud 'hud-skill -1))
+      (sound-play "special-pickup")))
   (set! *hero-chess-ai-index* 0)
   (set! *hero-chess-ai-mate-count* 0)
   (none))
@@ -1168,184 +1206,42 @@
 (define *hero-monk-chess-diagnostic-frame* 0)
 (define *hero-monk-chess-saved-mask* (the-as process-mask 0))
 
-(defskelgroup skel-chess-citizen wlander-male wlander-male-lod0-jg wlander-male-idle0-ja
-  ((wlander-male-lod0-mg (meters 999999))) :bounds (static-spherem 0 0 0 8) :texture-level 0)
-(defskelgroup skel-chess-daxter daxter daxter-lod0-jg -1
-  ((daxter-lod0-mg (meters 999999))) :bounds (static-spherem 0 0 0 8) :texture-level 10)
-(defskelgroup skel-chess-monk monk monk-lod0-jg monk-standing-idle-1-ja
-  ((monk-lod0-mg (meters 999999))) :bounds (static-spherem 0 0 0 8) :texture-level 0)
-(defskelgroup skel-chess-female wlander-female wlander-female-lod0-jg wlander-female-idle0-ja
-  ((wlander-female-lod0-mg (meters 999999))) :bounds (static-spherem 0 0 0 8) :texture-level 0)
-(defskelgroup skel-chess-seem seem-highres seem-highres-lod0-jg seem-highres-idle-ja
-  ((seem-highres-lod0-mg (meters 999999))) :bounds (static-spherem 0 0 0 8) :texture-level 0)
-(defskelgroup skel-chess-jak jakb jakb-lod0-jg -1
-  ((jakb-lod0-mg (meters 999999))) :bounds (static-spherem 0 0 0 8) :texture-level 10)
-(defskelgroup skel-chess-bandit wlander-male wlander-male-lod0-jg wlander-male-shoot-idle-ja
-  ((wlander-male-lod0-mg (meters 999999))) :bounds (static-spherem 0 0 0 8) :texture-level 0)
-(defskelgroup skel-chess-wasp neo-wasp-b neo-wasp-b-lod0-jg neo-wasp-b-idle-ja
-  ((neo-wasp-b-lod0-mg (meters 999999))) :bounds (static-spherem 0 0 0 8) :texture-level 0)
-(defskelgroup skel-chess-spydroid spydroid spydroid-lod0-jg spydroid-idle-ja
-  ((spydroid-lod0-mg (meters 999999))) :bounds (static-spherem 0 0 0 8) :texture-level 0)
-(defskelgroup skel-chess-biped-rook dp-bipedal dp-bipedal-lod0-jg dp-bipedal-idle0-ja
-  ((dp-bipedal-lod0-mg (meters 999999))) :bounds (static-spherem 0 0 0 8) :texture-level 0)
-(defskelgroup skel-chess-bandit-captain wlander-female wlander-female-lod0-jg wlander-female-idle0-ja
-  ((wlander-female-lod0-mg (meters 999999))) :bounds (static-spherem 0 0 0 8) :texture-level 0)
-(defskelgroup skel-chess-biped dp-bipedal dp-bipedal-lod0-jg dp-bipedal-idle0-ja
-  ((dp-bipedal-lod0-mg (meters 999999))) :bounds (static-spherem 0 0 0 8) :texture-level 0)
-
-;; Display-only chess models. Native HUD foreground projection provides a fixed
-;; orthographic angled view. The root is a trsqv, never a collision shape.
-(define *hero-chess-model-handles* (new 'static 'array handle 32))
-(define *hero-chess-model-used* (new 'static 'array int 32))
-(define *hero-chess-square-model* (new 'static 'array int 64))
-(define *hero-chess-model-unavailable* (new 'static 'array int 13))
-(dotimes (i 32) (set! (-> *hero-chess-model-handles* i) (the-as handle #f)))
 (define *hero-chess-board-left* 96)
 (define *hero-chess-board-top* 104)
 (define *hero-chess-cell-width* 40)
 (define *hero-chess-cell-height* 26)
 
-(deftype hero-chess-model (process-drawable)
-  ((session handle) (piece int32) (square int32))
-  (:state-methods idle))
+;; Eleven rows per silhouette, in pawn, knight, bishop, rook, queen, king order.
+(defconstant hero-chess-piece-pixels 11)
+(define *hero-chess-piece-row-masks*
+  (new 'static 'array uint16 66
+    #b00000000000 #b00000000000 #b00000000000 #b00001110000 #b00011111000 #b00011111000 #b00001110000 #b00000100000 #b00001110000 #b00011111000 #b00011111000
+    #b00001100000 #b00011110000 #b00111111000 #b01110111100 #b11111111100 #b11111111100 #b00011111100 #b00111111100 #b01111111100 #b11111111110 #b11111111110
+    #b00000100000 #b00001110000 #b00011101000 #b00111011100 #b00110111100 #b00111111100 #b00011111000 #b00001110000 #b00011111000 #b01111111110 #b01111111110
+    #b01100100110 #b01100100110 #b01111111110 #b01111111110 #b00111111100 #b00111111100 #b00111111100 #b00111111100 #b01111111110 #b01111111110 #b11111111111
+    #b10000100001 #b11000100011 #b11101110111 #b01111111110 #b01111111110 #b00111111100 #b00011111000 #b00001110000 #b00011111000 #b00111111100 #b01111111110
+    #b00000100000 #b00001110000 #b00000100000 #b00011111000 #b01111111110 #b01111111110 #b00111111100 #b00011111000 #b00011111000 #b00111111100 #b01111111110))
 
-(defun hero-chess-borrowed-art-level ((name string))
-  (let ((owner (as-type (handle->process (-> *hero-chess-process-handles* 0)) monk-npc)))
-    (if (and owner (-> owner level)
-             (load-to-heap-by-name (-> owner level art-group) name 'test global ART_GROUP_FILE_VERSION))
-        (-> owner level)
-        (the-as level #f))))
+(defun hero-chess-piece-name ((piece int))
+  (case (abs piece)
+    ((1) "Pawn") ((2) "Knight") ((3) "Bishop")
+    ((4) "Rook") ((5) "Queen") ((6) "King")
+    (else "Empty square")))
 
-(defun hero-chess-model-group ((piece int))
-  (case piece
-    ((1) skel-chess-citizen) ((2) skel-chess-daxter) ((3) (if (hero-chess-borrowed-art-level "monk") skel-chess-monk skel-chess-female))
-    ((4) skel-chess-female) ((5) (if (hero-chess-borrowed-art-level "seem-highres") skel-chess-seem skel-chess-female)) ((6) skel-chess-jak)
-    ((-1) skel-chess-spydroid) ((-2) skel-chess-wasp) ((-3) skel-chess-bandit)
-    ((-4) skel-chess-biped-rook) ((-5) skel-chess-bandit-captain) (else skel-chess-biped)))
-
-(defun hero-chess-model-name ((piece int))
-  (case piece
-    ((1) "Wastelander") ((2) "Daxter") ((3) (if (hero-chess-borrowed-art-level "monk") "Monk" "Wastelander"))
-    ((4) "Wastelander") ((5) (if (hero-chess-borrowed-art-level "seem-highres") "Seem" "Wastelander")) ((6) "Jak")
-    ((-1) "Spydroid") ((-2) "Neo Wasp") ((-3) "Bandit") ((-4) "Dark Bipedal")
-    ((-5) "Bandit Captain") ((-6) "Dark Bipedal") (else "Empty square")))
-
-(defun hero-chess-model-scale ((piece int))
-  ;; Provisional HUD sizes, independent of all gameplay actor scales.
-  (case piece ((2) 0.009) ((-1) 0.0065) ((-2) 0.0025) ((-4) 0.0028) ((-6) 0.0038) (else 0.0045)))
-
-(defbehavior hero-chess-model-init hero-chess-model ((piece int) (square int) (session handle))
-  (stack-size-set! (-> self main-thread) 1024)
-  (process-mask-clear! (-> self mask) menu pause freeze progress actor-pause)
-  (set! (-> self session) session)
-  (set! (-> self piece) piece)
-  (set! (-> self square) square)
-  (set! (-> self level) (level-get *level* 'waswide))
-  (set! (-> self root) (new 'process 'trsqv))
-  (when (or (= piece 3) (= piece 5))
-    (let ((borrowed (hero-chess-borrowed-art-level (if (= piece 3) "monk" "seem-highres"))))
-      (when borrowed (set! (-> self level) borrowed))))
-  (let* ((group (hero-chess-model-group piece))
-         (lev (if (= (-> group texture-level) 10) (-> *level* level-default) (-> self level))))
-    ;; All art is packaged with WWD or GAME. Never dynamically loado an actor.
-    (unless (and lev (load-to-heap-by-name (-> lev art-group) (-> group art-group-name) 'test global (-> group version)))
-      (set! (-> *hero-chess-model-unavailable* (+ piece 6)) 1)
-      (format #t "[monk-chess] model art unavailable: ~A~%" (-> group art-group-name))
-      (deactivate self))
-    (initialize-skeleton self group (the-as pair 0)))
-  (set! (-> self draw dma-add-func)
-        (the-as (function process-drawable draw-control symbol object none) dma-add-process-drawable-hud))
-  (logior! (-> self draw status) (draw-control-status hud disable-fog no-bounds-check))
-  (set! (-> self draw shadow) #f)
-  (set! (-> self draw shadow-ctrl) #f)
-  ;; HUD Y increases downwards: 180 flips upright; 40 degrees exposes the top.
-  (quaternion-axis-angle! (-> self root quat) 1.0 0.0 0.0 (degrees 140))
-  (when (< piece 0) (quaternion-rotate-y! (-> self root quat) (-> self root quat) (degrees 180)))
-  ;; GAME's Jak mesh has no embedded idle animation. Snapshot the player's
-  ;; compatible body pose, then hold frame zero; never drive the player channel.
-  (when (and (= piece 6) *target* (-> *target* skel) (> (-> *target* skel active-channels) 0))
-    (let ((pose (-> *target* skel root-channel 0 frame-group)))
-      (when (and pose (type? pose art-joint-anim))
-        (ja-channel-set! 1)
-        (joint-control-channel-group-eval! (-> self skel root-channel 0) pose num-func-identity))))
-  ;; Daxter's animations are streamed too. Borrow only an already resident pose;
-  ;; the mesh remains usable in its bind pose when no sidekick is available.
-  (when (and (= piece 2) *target* (-> *target* sidekick))
-    (let ((sidekick (as-type (ppointer->process (-> *target* sidekick)) process-drawable)))
-      (when (and sidekick (-> sidekick skel) (> (-> sidekick skel active-channels) 0))
-        (let ((pose (-> sidekick skel root-channel 0 frame-group)))
-          (when (and pose (type? pose art-joint-anim))
-            (ja-channel-set! 1)
-            (joint-control-channel-group-eval! (-> self skel root-channel 0) pose num-func-identity))))))
-  (go-virtual idle))
-
-(defstate idle (hero-chess-model)
-  :virtual #t
-  :trans (behavior ()
-    (when (or (not *hero-monk-chess-open?*) (not (handle->process (-> self session)))
-              (!= (-> self session) (-> *hero-chess-process-handles* 1)))
-      (deactivate self)))
-  :code sleep-code
-  :post (behavior ()
-    (let* ((square (-> self square)) (rank (/ square 8))
-           (x (+ *hero-chess-board-left* (* (mod square 8) *hero-chess-cell-width*) (/ *hero-chess-cell-width* 2)))
-           (y (+ *hero-chess-board-top* (* (- 7 rank) *hero-chess-cell-height*) (/ *hero-chess-cell-height* 2)))
-           (size (hero-chess-model-scale (-> self piece))))
-      ;; Match native hud.gc's coordinate and aspect-ratio conversion.
-      (set-vector! (-> self root trans)
-                   (the float (if (get-horizontal-flip-flag *blit-displays-work*) (- 256 x) (- x 256)))
-                   (the float (* (- y 208) 2))
-                   (+ 1024.0 (* (the float rank) 4.0)) 1.0)
-      (set-vector! (-> self root scale) (* size (-> *video-params* relative-x-scale)) (* size 2.0) (* size 2.0) 1.0)
-      (when (and (-> self skel) (> (-> self skel active-channels) 0))
-        (ja-no-eval :group! (ja-group) :num! (seek!) :frame-num 0.0))
-      (ja-post))))
-
-(defun hero-chess-models-close! ()
-  (dotimes (i 32)
-    (let ((model (handle->process (-> *hero-chess-model-handles* i))))
-      (when model (deactivate model)))
-    (set! (-> *hero-chess-model-handles* i) (the-as handle #f)))
-  (dotimes (i 13) (set! (-> *hero-chess-model-unavailable* i) 0))
-  (none))
-
-(defun hero-chess-models-sync! ()
-  ;; Reuse models by side/type. Captures retire unmatched displays; promotions
-  ;; create a new role instead of accumulating skeleton allocations in an actor.
-  (dotimes (i 32) (set! (-> *hero-chess-model-used* i) 0))
-  (dotimes (square 64)
-    (set! (-> *hero-chess-square-model* square) -1)
-    (let ((piece (-> *hero-chess-board* square)))
-      (when (!= piece 0)
-        (dotimes (i 32)
-          (let ((model (as-type (handle->process (-> *hero-chess-model-handles* i)) hero-chess-model)))
-            (when (and model (= (-> *hero-chess-model-used* i) 0)
-                       (= (-> *hero-chess-square-model* square) -1) (= (-> model piece) piece))
-              (set! (-> model square) square)
-              (set! (-> *hero-chess-model-used* i) 1)
-              (set! (-> *hero-chess-square-model* square) i)))))))
-  (dotimes (i 32)
-    (when (= (-> *hero-chess-model-used* i) 0)
-      (let ((model (handle->process (-> *hero-chess-model-handles* i)))) (when model (deactivate model)))
-      (set! (-> *hero-chess-model-handles* i) (the-as handle #f))))
-  (let ((created 0) (session (handle->process (-> *hero-chess-process-handles* 1))))
-    (when session
-      (dotimes (square 64)
-        (when (and (!= (-> *hero-chess-board* square) 0)
-                   (= (-> *hero-chess-model-unavailable* (+ (-> *hero-chess-board* square) 6)) 0)
-                   (= (-> *hero-chess-square-model* square) -1) (< created 2))
-          (let ((slot -1))
-            (dotimes (i 32)
-              (when (and (= slot -1) (= (-> *hero-chess-model-used* i) 0)) (set! slot i)))
-            (when (>= slot 0)
-              (let ((model (process-spawn hero-chess-model :init hero-chess-model-init
-                             (-> *hero-chess-board* square) square (-> *hero-chess-process-handles* 1)
-                             :to session :name "chess-model" :stack-size 32768)))
-                (when model
-                  (set! (-> *hero-chess-model-handles* slot) (ppointer->handle model))
-                  (set! (-> *hero-chess-model-used* slot) 1)
-                  (set! (-> *hero-chess-square-model* square) slot)))
-              (+! created 1)))))))
+(defun hero-chess-draw-piece! ((buf dma-buffer) (piece int) (x int) (y int))
+  (let ((color (if (> piece 0)
+                   (new 'static 'rgba :r 232 :g 196 :b 90 :a 128)
+                   (new 'static 'rgba :r 79 :g 158 :b 223 :a 128))))
+    (dotimes (row hero-chess-piece-pixels)
+      (let ((mask (-> *hero-chess-piece-row-masks* (+ (* (- (abs piece) 1) hero-chess-piece-pixels) row)))
+            (start -1))
+        (dotimes (col (+ hero-chess-piece-pixels 1))
+          (if (and (< col hero-chess-piece-pixels) (logtest? mask (shr 1024 col)))
+              (when (< start 0) (set! start col))
+              (when (>= start 0)
+                (draw-sprite2d-xy buf (+ x (* start 2)) (+ y (* row 2))
+                                  (* (- col start) 2) 2 color #x3fffff)
+                (set! start -1)))))))
   (none))
 
 (defun hero-monk-chess-available? ((monk monk-npc))
@@ -1356,7 +1252,6 @@
 
 (defun hero-monk-chess-close! ()
   (when *hero-monk-chess-open?*
-    (hero-chess-models-close!)
     (let ((owner (handle->process (-> *hero-chess-process-handles* 0))))
       (when owner
         (logior! (-> owner mask) *hero-monk-chess-saved-mask*)))
@@ -1375,13 +1270,13 @@
     (set-height! font 20)
     (set-scale! font scale)
     (pc-encode-utf8-string text *pc-encoded-temp-string*)
-    (print-game-text *pc-encoded-temp-string* font #f 44 (bucket-id hud-draw-hud-alpha)))
+    (print-game-text *pc-encoded-temp-string* font #f 44 (bucket-id debug-no-zbuf2)))
   (none))
 
 (defun hero-monk-chess-draw! ()
   (let ((status (hero-chess-read 0)))
     (with-dma-buffer-add-bucket ((buf (-> *display* frames (-> *display* on-screen) global-buf))
-                                 (bucket-id hud-draw-hud-alpha))
+                                 (bucket-id debug-no-zbuf2))
       (draw-sprite2d-xy buf 72 18 368 380
                         (new 'static 'rgba :r 10 :g 16 :b 20 :a 120) #x3fffff)
       (dotimes (rank 8)
@@ -1399,24 +1294,21 @@
                 (else (new 'static 'rgba :r 155 :g 160 :b 154 :a 128))) #x3fffff)))))
     (format (clear *temp-string*) "CHESS - Novice ~D Elo" *hero-chess-elo*)
     (hero-monk-chess-text! *temp-string* 112 28 0.34 (font-color cyan))
-    (dotimes (square 64)
-      (let ((piece (hero-chess-read (+ 3 square))))
-        (when (!= piece 0)
-          (with-dma-buffer-add-bucket ((buf (-> *display* frames (-> *display* on-screen) global-buf)) (bucket-id hud-draw-hud-alpha))
-            (draw-sprite2d-xy buf
-              (+ *hero-chess-board-left* 10 (* (mod square 8) *hero-chess-cell-width*))
-              (+ *hero-chess-board-top* 12 (* (- 7 (/ square 8)) *hero-chess-cell-height*))
-              22 6 (if (> piece 0) (new 'static 'rgba :r 225 :g 184 :b 70 :a 128)
-                                     (new 'static 'rgba :r 60 :g 170 :b 220 :a 128)) #x3fffff))
-          (hero-monk-chess-text!
-            (case (abs piece) ((1) "P") ((2) "N") ((3) "B") ((4) "R") ((5) "Q") (else "K"))
-            (+ *hero-chess-board-left* 2 (* (mod square 8) *hero-chess-cell-width*))
-            (+ *hero-chess-board-top* 14 (* (- 7 (/ square 8)) *hero-chess-cell-height*))
-            (if (>= (-> *hero-chess-square-model* square) 0) 0.16 0.30) (if (> piece 0) (font-color yellow) (font-color cyan))))))
+    (with-dma-buffer-add-bucket ((buf (-> *display* frames (-> *display* on-screen) global-buf))
+                                 (bucket-id debug-no-zbuf2))
+      (dotimes (square 64)
+        (let ((piece (hero-chess-read (+ 3 square))))
+          (when (!= piece 0)
+            (hero-chess-draw-piece! buf piece
+              (+ *hero-chess-board-left* 9 (* (mod square 8) *hero-chess-cell-width*))
+              (+ *hero-chess-board-top* 2 (* (- 7 (/ square 8)) *hero-chess-cell-height*)))))))
     (hero-monk-chess-text!
       (case status
         ((-2 0) "Thinking...")
-        ((2) "Checkmate - you win") ((3) "Checkmate - monk wins") ((4) "Draw")
+        ((2) (format (clear *temp-string*) "You win! ~D orbs + Tier ~D artifact"
+                     *hero-chess-capture-orbs* *hero-chess-win-artifact-tier*)
+             *temp-string*)
+        ((3) "Checkmate - monk wins") ((4) "Draw")
         (else (cond ((= (hero-chess-read 1) 1) "Illegal move - choose another square")
                     ((= (hero-chess-read 2) 1) "Your king is in check")
                     (else "Allies: gold / Enemies: blue"))))
@@ -1426,7 +1318,7 @@
     (format (clear *temp-string*) "<PAD_SQUARE> Promotion: ~A"
             (case *hero-monk-chess-promotion* ((5) "Q") ((4) "R") ((3) "B") (else "N")))
     (hero-monk-chess-text! *temp-string* 88 46 0.18 (font-color white))
-    (format (clear *temp-string*) "Selected: ~A" (hero-chess-model-name (-> *hero-chess-board* *hero-monk-chess-cursor*)))
+    (format (clear *temp-string*) "Selected: ~A" (hero-chess-piece-name (-> *hero-chess-board* *hero-monk-chess-cursor*)))
     (hero-monk-chess-text! *temp-string* 88 70 0.23 (font-color white)))
   (none))
 
@@ -1459,6 +1351,7 @@
         ((cpad-pressed? 0 l1)
          (cpad-clear! 0 l1)
          (when (= (hero-chess-command 0 0 0 5) 1)
+           (hero-chess-sfx! "sfx/chess_restart.flac")
            (set! *hero-monk-chess-from* -1)))
         ((and (cpad-pressed? 0 x) (= (hero-chess-read 0) 1))
          (cpad-clear! 0 x)
@@ -1469,10 +1362,9 @@
             (when (= (hero-chess-command 1 *hero-monk-chess-from* *hero-monk-chess-cursor*
                                       *hero-monk-chess-promotion*) 1)
               (set! *hero-monk-chess-from* -1))))))
-      (hero-chess-models-sync!)
       (hero-monk-chess-draw!)
       (when (= *hero-monk-chess-diagnostic-frame* 2)
-        (format #t "[monk-chess] board submitted to HUD bucket~%")
+        (format #t "[monk-chess] board submitted to popup draw pass~%")
         (set! *hero-monk-chess-diagnostic-frame* 3))))
   (none))
 

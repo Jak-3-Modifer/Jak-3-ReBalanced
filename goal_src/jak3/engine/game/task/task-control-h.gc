@@ -72,6 +72,7 @@
 (define-extern task-node-index-by-name (function string int))
 (define-extern task-node-close! (function game-task-node symbol int))
 (define-extern task-node-open? (function game-task-node symbol))
+(define-extern hero-mine-explore-elevator-segment? (function symbol))
 
 (define-extern restart-mission (function int))
 (define-extern play-task (function game-task symbol symbol string))
