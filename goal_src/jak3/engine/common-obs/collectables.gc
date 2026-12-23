@@ -2241,8 +2241,9 @@
 
 (defbehavior initialize-ammo-by-other ammo ((arg0 vector) (arg1 vector) (arg2 fact-info))
   (let ((s3-0 (-> arg2 pickup-type))
-        ;; Every physical yellow-ammo pickup grants exactly five rounds.
-        (f30-0 (if (= (-> arg2 pickup-type) (pickup-type ammo-yellow))
+        ;; Standard yellow-ammo pickups give five rounds.
+        (f30-0 (if (and (= (-> arg2 pickup-type) (pickup-type ammo-yellow))
+                        (not (logtest? protect-hq-ammo-pack-option (-> arg2 options))))
                    5.0
                    (-> arg2 pickup-spawn-amount)
                    )
@@ -2654,6 +2655,11 @@
           (pickup-type shield)
           )
          (set! sv-72 (cond
+                       ((and (logtest? protect-hq-ammo-pack-option (-> sv-56 options))
+                             (or (= s2-0 (pickup-type ammo-yellow))
+                                 (= s2-0 (pickup-type ammo-red))
+                                 (= s2-0 (pickup-type ammo-blue))))
+                        protect-hq-ammo-pack-size)
                        ((logtest? (actor-option dont-override-fact) (-> sv-56 options))
                         (the int (-> sv-56 pickup-spawn-amount))
                         )
@@ -2672,7 +2678,10 @@
                        )
                )
          (set! (-> sv-56 pickup-spawn-amount) (the float sv-72))
-         (set! sv-80 (if (= s2-0 (pickup-type ammo-yellow)) 10 sv-72))
+         (set! sv-80 (if (and (= s2-0 (pickup-type ammo-yellow))
+                             (not (logtest? protect-hq-ammo-pack-option (-> sv-56 options))))
+                         10
+                         sv-72))
          (set! sv-40 (process-spawn
                        ammo-collectable
                        :init initialize-ammo-by-other
@@ -2970,6 +2979,11 @@
     (cond
       ((= sv-16 (pickup-type ammo-random))
        (pickup-ammo-set! this (& sv-16) (& sv-20) arg3)
+       (when (and (logtest? protect-hq-ammo-pack-option (-> this options))
+                  (or (= sv-16 (pickup-type ammo-yellow))
+                      (= sv-16 (pickup-type ammo-red))
+                      (= sv-16 (pickup-type ammo-blue))))
+         (set! sv-20 (the float protect-hq-ammo-pack-size)))
        )
       ((= sv-16 (pickup-type eco-pill-random))
        (if (rand-vu-percent? 0.1)

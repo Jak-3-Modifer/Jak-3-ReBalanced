@@ -541,19 +541,25 @@
               )
             )
           )
-        (when (and (< (vector-vector-xz-distance-squared (-> self root trans) player-pos)
+        (when (and (or (!= (-> self tier) 3)
+                       (hero-interceptor-artifact-pickup? self)
+                       (focus-test? *target* pilot-riding))
+                   (< (vector-vector-xz-distance-squared (-> self root trans) player-pos)
                       (square (+ (meters 2) (-> player-pos w))))
                    (< (fabs (- (-> self root trans y) (-> player-pos y)))
                       (fmax (meters 3) (-> player-pos w))))
           ;; Disarm before awarding, so no second touch can duplicate the reward.
           (set! (-> self available) #f)
           ;; The original three artifact tiers persist in the Hero inventory.
-          ;; Artifact D is alternate-challenge-only and has no matching save slot.
+          ;; Artifact D is consumed on pickup and has no inventory slot.
           (when (< (-> self tier) 3)
             (+! (-> *game-info* hero-artifacts-pending (-> self tier)) 1))
           (when (and *hero-destroy-interceptors-alternate-active?*
                      (hero-interceptor-artifact-pickup? self))
             (hero-interceptor-artifact-award! self))
+          (when (and (= (-> self tier) 3)
+                     (not (hero-interceptor-artifact-pickup? self)))
+            (hero-interceptor-artifact-heal-vehicle!))
           ;; Hero artifact cues follow the SFX slider.
           (case (-> self tier)
             ((0)
@@ -572,7 +578,7 @@
           (if (< (-> self tier) 3)
               (format #t "Hero artifact collected: tier ~D, pending ~D~%"
                       (+ (-> self tier) 1) (-> *game-info* hero-artifacts-pending (-> self tier)))
-              (format #t "Hero artifact collected: alternate artifact D~%"))
+              (format #t "Hero artifact collected: Artifact D~%"))
           (go-virtual die)
           )
         )
@@ -944,13 +950,13 @@
   (go-virtual idle)
   )
 
-;; One roll in [0, 100): turbo 80%, artifacts 12% / 6% / 2%. No orbs.
-;; Separate pure selection from spawning so the bucket boundaries can be tested.
+;; Turbo 77%, tiers 1–3 at 12%, 6%, and 3%, and Artifact D at 2%.
 (defun hero-marauder-reward-for-roll ((roll int))
-  (cond ((< roll 80) 0)
-        ((< roll 92) 2)
-        ((< roll 98) 3)
-        (else 4))
+  (cond ((< roll 77) 0)
+        ((< roll 89) 2)
+        ((< roll 95) 3)
+        ((< roll 98) 4)
+        (else 5))
   )
 
 ;; Alternate challenge: Artifact D 2%, tier 3 3%, tier 2 5%, tier 1 10%.

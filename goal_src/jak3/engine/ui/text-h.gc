@@ -1619,6 +1619,7 @@
   (progress-secrets-dune-hopper-awd #x136d)
   (dark-wave-concussor-launch-hint #x136e)
   (progress-inventory-food-items #x136f)
+  (progress-secrets-kg-robot-intel #x1370)
   ;; mod text
   (pad-triangle #x2000)
   (pad-circle #x2001)
@@ -1690,3 +1691,5 @@
 (#when PC_PORT
   (kheap-alloc (define *fallback-text-heap* (new 'global 'kheap)) (* 80 1024))
   (define *fallback-text* (the game-text-info #f)))
+
+(defconstant progress-secrets-dark-maker-intel-id #x1371)

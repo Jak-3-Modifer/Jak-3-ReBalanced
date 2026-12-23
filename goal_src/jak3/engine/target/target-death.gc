@@ -2067,6 +2067,13 @@
   (none)
   )
 
+(defun record-player-death! ((player target) (cause symbol))
+  (when (and (= player *target*)
+             (not (and (= cause 'bot)
+                       (logtest? (-> player attack-info mask) mission-reset-attack-mask))))
+    (+! (-> player game total-deaths) 1))
+  (none))
+
 (defstate target-death (target)
   :event (behavior ((proc process) (argc int) (message symbol) (block event-message-block))
     (case message
@@ -2143,6 +2150,7 @@
     )
   :trans (-> target-hit trans)
   :code (behavior ((arg0 symbol))
+    (record-player-death! self arg0)
     (set! (-> self control unknown-word04) (the-as uint #f))
     (set! (-> self control did-move-to-pole-or-max-jump-height)
           (the-as float (send-event (handle->process (-> self attack-info attacker)) 'target 'die arg0))

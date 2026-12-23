@@ -402,16 +402,9 @@
                                      (-> this root trans))))
                      (set! (-> this damage)
                        (cond
-                         ((<= distance (meters 15)) 1.6)
-                         ((<= distance (meters 30))
-                          (- 1.6 (* (- distance (meters 15))
-                                    (/ 0.5 (meters 15)))))
-                         ((<= distance (meters 50))
-                          (- 1.0 (* (- distance (meters 30))
-                                    (/ 0.4 (meters 20)))))
-                         ((<= distance (meters 75))
-                          (- 0.6 (* (- distance (meters 50))
-                                    (/ 0.3 (meters 25)))))
+                         ((<= distance (meters 40)) 1.6)
+                         ((<= distance (meters 60)) 1.1)
+                         ((<= distance (meters 85)) 0.6)
                          (else 0.3)
                          )
                        )
@@ -657,7 +650,7 @@
     (t9-2 this)
     )
   (set! (-> this part) (create-launch-control group-guard-grenade this))
-  (set! (-> this blast-radius) 102400.0)
+  (set! (-> this blast-radius) (meters 25))
   (set! (-> this max-speed) 90112.0)
   (set! (-> this timeout) (seconds 4))
   (set! (-> this update-velocity) (method-of-object this set-y-vel))
@@ -707,9 +700,8 @@
 
 ;; The stock explosion system supplies a radial impulse. Since vehicle centers
 ;; are usually level with the impact point, that is largely horizontal. Toad
-;; shells additionally launch only Marauder cars upward, with a falloff
-;; across the shell's actual blast radius. Mirage uses a horizontal pushback
-;; instead.
+;; shells additionally launch nearby Marauder cars upward. Mirage uses a
+;; horizontal pushback instead.
 (defun v-toad-shell-launch-marauder-cars! ((center vector) (radius float) (mirage-push-scale float))
   (let ((shapes (new 'stack 'boxed-array collide-shape 64))
         (query-velocity (new 'stack 'vector))
@@ -738,7 +730,7 @@
                   ;; dedicated outward push below, with no vertical launch.
                   (when (= mirage-push-scale 0.0)
                     (+! (-> vehicle rbody lin-momentum y)
-                        (* (meters 30)
+                        (* (meters 80)
                            (-> vehicle info info mass)
                            (- 1.0 (/ distance radius))
                            )
@@ -798,8 +790,8 @@
       (set! (-> gp-0 collide-with)
             (collide-spec backgnd jak crate civilian enemy obstacle vehicle-sphere hit-by-others-list player-list pusher)
             )
-      (set! (-> gp-0 damage) (if mirage-shot? 8.0 6.0))
-      (set! (-> gp-0 damage-scale) 3.0)
+      (set! (-> gp-0 damage) (if mirage-shot? 8.0 12.0))
+      (set! (-> gp-0 damage-scale) (if mirage-shot? 3.0 1.0))
       (set! (-> gp-0 vehicle-damage-factor) 1.0)
       (set! (-> gp-0 vehicle-impulse-factor) (if mirage-shot? 4.0 1.0))
       (set! (-> gp-0 ignore-proc) (process->handle (handle->process (-> self ignore-handle))))

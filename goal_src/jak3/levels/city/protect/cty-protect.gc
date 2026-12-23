@@ -714,13 +714,13 @@
            (begin
              ;; 60% chance for random ammo
              (set! (-> s4-0 pickup-type) (pickup-type ammo-random))
-             (let ((f30-0 (get-protect-suck-t)))
-               (set! (-> s4-0 pickup-spawn-amount) (the float (the int (lerp 1.0 3.0 f30-0))))
-               (set! (-> s4-0 pickup-amount) 10.0)
-               )
+             (set! (-> s4-0 pickup-spawn-amount) 3.0)
+             (set! (-> s4-0 pickup-amount) 10.0)
+             (logior! (-> s4-0 options) protect-hq-ammo-pack-option)
              )
            (begin
              ;; 40% chance for light eco pill
+             (logclear! (-> s4-0 options) protect-hq-ammo-pack-option)
              (set! (-> s4-0 pickup-type) (pickup-type eco-pill-light))
              (set! (-> s4-0 pickup-amount) 1.0)
              (set! (-> s4-0 pickup-spawn-amount) 1.0)

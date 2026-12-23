@@ -82,6 +82,8 @@
   (test 24)
   )
 
+(defconstant mission-reset-attack-mask (the-as attack-mask (ash 1 25)))
+
 (defmacro static-attack-info (&key (mask ()) args)
   (let ((mask-actual mask))
     (dolist (it args)

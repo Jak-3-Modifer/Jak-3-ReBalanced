@@ -1593,6 +1593,7 @@
     )
   :trans (-> target-indax-hit trans)
   :code (behavior ((arg0 symbol))
+    (record-player-death! self arg0)
     (set! (-> self control unknown-word04) (the-as uint #f))
     (set! (-> self control did-move-to-pole-or-max-jump-height)
           (the-as float (send-event (handle->process (-> self attack-info attacker)) 'target 'die arg0))

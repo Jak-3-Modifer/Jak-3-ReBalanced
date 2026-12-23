@@ -3425,6 +3425,10 @@
                   )
                  ((or (= v1-112 1) (= v1-112 2))
                   (cond
+                    ((or (= (-> s3-0 name) (text-id progress-secrets-kg-robot-intel))
+                         (= (-> s3-0 name) progress-secrets-dark-maker-intel-id))
+                     (set! (-> this available-title) #t)
+                     (sound-play "generic-beep"))
                     ((= (-> s3-0 secret) (game-secrets gs21))
                      (when (and (= v1-112 1) (not (focus-test? *target* teleporting)))
                        (sound-play "generic-beep")

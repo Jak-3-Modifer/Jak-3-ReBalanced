@@ -232,12 +232,14 @@ Do not change completion flags: these tables are runtime configuration, not save
   (none))
 
 (defun update-task-masks ((arg0 symbol))
-  (local-vars (a3-2 symbol))
+  (local-vars (a3-2 symbol) (claimed-ammo game-items))
   (if (= arg0 'none)
       (return 0)
       )
   (do-nothing *level*)
   (configure-hero-mode-desert-race-progression!)
+  ;; The task graph rebuilds story items. Keep the saved one-time ammo grants.
+  (set! claimed-ammo (logand (-> *game-info* items) mission-ammo-claimed-mask))
   (cond
     ((or (= arg0 'debug) (= arg0 'level))
      )
@@ -295,6 +297,7 @@ Do not change completion flags: these tables are runtime configuration, not save
       (set! (-> *game-info* dark-crystal) 0.0)
       )
     )
+  (logior! (-> *game-info* items) claimed-ammo)
   (let ((s5-0 (-> *minimap* engine alive-list)))
     (while s5-0
       (let ((s4-0 s5-0))
@@ -2570,15 +2573,12 @@ Do not change completion flags: these tables are runtime configuration, not save
                   (set! (-> a1-1 num-params) 2)
                   (set! (-> a1-1 message) 'attack-invinc)
                   (set! (-> a1-1 param 0) (the-as uint #f))
-                  (set! (-> a1-1 param 1)
-                        (the-as
-                          uint
-                          (static-attack-info
-                            :mask (vehicle-impulse-factor)
-                            ((id (new-attack-id)) (damage 2.0) (vehicle-damage-factor 1.0) (vehicle-impulse-factor 1.0) (mode 'bot))
-                            )
-                          )
-                        )
+                  (let ((attack (static-attack-info
+                                  :mask (vehicle-impulse-factor)
+                                  ((id (new-attack-id)) (damage 2.0) (vehicle-damage-factor 1.0) (vehicle-impulse-factor 1.0) (mode 'bot)))))
+                    ;; This forces the death animation as part of the reset.
+                    (logior! (-> attack mask) mission-reset-attack-mask)
+                    (set! (-> a1-1 param 1) (the-as uint attack)))
                   (not (or (send-event-function *target* a1-1) (and *target* (focus-test? *target* dead))))
                   )
                 )

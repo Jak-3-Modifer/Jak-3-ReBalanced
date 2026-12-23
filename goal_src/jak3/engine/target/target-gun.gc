@@ -848,14 +848,11 @@
                )
          )
         ((30)
-         ;; Beam Reflexor consumes six Yellow Ammo normally and eight with
-         ;; the Increased Deflections upgrade. Reflected hits add no cost.
+         ;; Beam Reflexor charges once per shot, with a higher cost for Increased Deflections.
          (set! (-> self gun ammo-required)
                (if (logtest? (game-secrets gun-upgrade-yellow-2) (-> *game-info* secrets))
-                   8.0
-                    6.0
-                   )
-               )
+                   5.0
+                   4.0))
          )
         ((31)
          (set! (-> self gun ammo-required) 10.0)

@@ -1862,6 +1862,8 @@
             )
           )
         (when (deal-damage! this s5-0 (the-as event-message-block #f))
+          (when (and *target* (logtest? (process-mask enemy) (-> s5-0 mask)))
+            (send-event *target* 'get-pickup (pickup-type ammo-yellow) -1.0))
           (set-time! (-> this last-attack-time))
           (+! (-> this enemy-hit-count) 1)
           (let ((v1-28 (-> this notify-handle)))

@@ -319,8 +319,16 @@
           (set-origin! gp-0 36 (the int (lerp-scale 400.0 f0-0 (-> this interp) 0.0 1.0)))
           )
       )
-    (let ((f0-17 (print-game-text
-                   (lookup-text! *common-text* (-> this message text-message) #f)
+    (let* ((message-id (-> this message text-message))
+           (message-text
+             (if (and (= message-id (text-id text-046a))
+                      (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+                      (task-node-open? (game-task-node desert-artifact-race-1-race))
+                      (not (task-node-closed? (game-task-node desert-artifact-race-1-race))))
+                 "Beware of deep water"
+                 (lookup-text! *common-text* message-id #f)))
+           (f0-17 (print-game-text
+                   message-text
                    gp-0
                    #t
                    44
@@ -331,9 +339,8 @@
       (if (< 98.0 f0-17)
           (set-scale! gp-0 0.6)
           )
-      )
-    (let ((s4-2 print-game-text)
-          (a0-14 (lookup-text! *common-text* (-> this message text-message) #f))
+      (let ((s4-2 print-game-text)
+          (a0-14 message-text)
           (a2-5 #f)
           (a3-3 44)
           (v1-36 (-> this message channel))
@@ -349,6 +356,7 @@
             )
         )
       )
+    )
     )
   0
   (none)

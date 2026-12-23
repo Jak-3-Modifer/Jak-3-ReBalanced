@@ -1049,15 +1049,15 @@
        (set! (-> this intro-time) 0))
       ((time-elapsed? (-> this intro-time) (seconds 1))
        (let ((font-ctx
-               (new 'stack 'font-context *font-default-matrix* 46 285 0.0 (font-color orange) (font-flags shadow kerning))))
-         (set-scale! font-ctx 0.65)
+               (new 'stack 'font-context *font-default-matrix* 46 113 0.0 (font-color orange) (font-flags shadow kerning))))
+         (set-scale! font-ctx 0.48)
          (set-width! font-ctx 420)
          (set-height! font-ctx 60)
          (set! (-> font-ctx flags) (font-flags shadow kerning middle middle-vert large))
-         (format
-           (clear *temp-string*)
-           "Press ~Y~3L<PAD_PART_DPAD_L>~Z~22L~+17H~-13V<PAD_PART_DPAD_U>~Z~22L~+17H~+14V<PAD_PART_DPAD_D>~Z~22L~+32H<PAD_PART_DPAD_R>~Z~+56H to boost.")
-         (pc-encode-utf8-string *temp-string* *pc-encoded-temp-string*)
+         (pc-encode-utf8-string "Flash flooding is in" *pc-encoded-temp-string*)
+         (print-game-text *pc-encoded-temp-string* font-ctx #f 44 (bucket-id hud-draw-hud-alpha))
+         (set! (-> font-ctx origin y) 137.0)
+         (pc-encode-utf8-string "today's desert forecast." *pc-encoded-temp-string*)
          (print-game-text *pc-encoded-temp-string* font-ctx #f 44 (bucket-id hud-draw-hud-alpha))))))
   0
   (none)
@@ -1179,6 +1179,8 @@
       )
     #f
     (label cfg-68)
+    ;; The final artifact is gone and the return leg is about to begin.
+    (set! (-> self intro-time) 0)
     (open! (-> self node-info) 'event)
     (remove-setting! 'airlock)
     (let ((gp-3 (new 'stack-no-clear 'inline-array 'task-arrow-params 1)))

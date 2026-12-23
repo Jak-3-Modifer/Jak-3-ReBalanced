@@ -1052,6 +1052,7 @@
     )
   :trans (-> target-mech-hit trans)
   :code (behavior ((arg0 symbol))
+    (record-player-death! self arg0)
     (set! (-> self mech stick-off) #t)
     (set! (-> self control unknown-word04) (the-as uint #f))
     (set! (-> self control did-move-to-pole-or-max-jump-height)

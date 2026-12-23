@@ -4145,8 +4145,19 @@
     )
   )
 
+(defconstant dark-maker-intel-save-mask (the-as game-items (ash 1 43)))
+
 (defmethod secret-item-option-method-12 ((this secret-item-option))
   (cond
+    ((and (or (= (-> this name) (text-id progress-secrets-kg-robot-intel))
+              (= (-> this name) progress-secrets-dark-maker-intel-id))
+          (not (task-node-closed? (-> this avail-after))))
+     4
+     )
+    ((= (-> this name) (text-id progress-secrets-kg-robot-intel))
+     (if (logtest? (-> *game-info* items) (game-items kg-robot-intel)) 1 0))
+    ((= (-> this name) progress-secrets-dark-maker-intel-id)
+     (if (logtest? (-> *game-info* items) dark-maker-intel-save-mask) 1 0))
     ;; The Jak toggle reflects the current player rather than a saved bit.
     ((= (-> this secret) (game-secrets gs21))
      (if (and *target* (not (focus-test? *target* dead))) 1 2)
@@ -4258,6 +4269,10 @@
       (hero-costume-option-purchase! (-> this name)))
     ;; The existing confirmation flow charges the item's cost exactly once.
     (case (-> this name)
+      (((text-id progress-secrets-kg-robot-intel))
+       (logior! (-> *game-info* items) (game-items kg-robot-intel)))
+      ((progress-secrets-dark-maker-intel-id)
+       (logior! (-> *game-info* items) dark-maker-intel-save-mask))
       (((text-id text-0040)) (logior! (-> *game-info* items) (game-items item30)))
       (((text-id text-0041)) (logior! (-> *game-info* items) (game-items item31))))
     (when (not (hero-costume-option? (-> this name)))
@@ -4290,6 +4305,54 @@
        )
       )
     )
+  )
+
+(define *kg-robot-intel-lines*
+  (new 'static 'boxed-array :type string
+    "These new <COLOR_RED>KG Robots~] have a"
+    "3 meter explosive radius upon death."
+    "Best to kill them at range, or fry their"
+    "circuits with an <COLOR_BLUE>arc welder~]"
+    "(robot shock upgrade needed).")
+  )
+
+(define *kg-robot-intel-encoded-lines*
+  (new 'static 'boxed-array :type string :length 5))
+
+(dotimes (index (-> *kg-robot-intel-lines* length))
+  (let ((encoded (new 'global 'string 128 (the-as string #f))))
+    (pc-encode-utf8-string (-> *kg-robot-intel-lines* index) encoded)
+    (set! (-> *kg-robot-intel-encoded-lines* index) encoded)))
+
+;; Normal Mode: 600 original orbs plus the 99-orb hunt and three area sets.
+(defconstant normal-shop-orb-total
+  (+ 600 99 temple-climb-world-orb-count forest-world-orb-count volcano-world-orb-count))
+
+(define *dark-maker-intel-lines*
+  (new 'static 'boxed-array :type string
+    "<COLOR_PINK>Dark Makers~] are godlike enemies"
+    "but can easily be killed by the"
+    "yang to their yin."
+    "Don't feed them <COLOR_PINK>dark eco!~]")
+  )
+
+(define *dark-maker-intel-encoded-lines*
+  (new 'static 'boxed-array :type string :length 4))
+
+(dotimes (index (-> *dark-maker-intel-lines* length))
+  (let ((encoded (new 'global 'string 128 (the-as string #f))))
+    (pc-encode-utf8-string (-> *dark-maker-intel-lines* index) encoded)
+    (set! (-> *dark-maker-intel-encoded-lines* index) encoded)))
+
+(defun draw-shop-intel ((font font-context) (lines (array string)))
+  (let ((center-y (-> font origin y)))
+    (dotimes (index (-> lines length))
+      (set! (-> font origin y)
+            (+ center-y (* 9.0 (the float (- (* 2 index) (- (-> lines length) 1))))))
+      (print-game-text (-> lines index) font #f 44
+                       (bucket-id hud-draw-hud-alpha)))
+    (set! (-> font origin y) center-y))
+  (none)
   )
 
 (defmethod draw-option ((this menu-secret-option) (arg0 progress) (arg1 font-context) (arg2 int) (arg3 symbol))
@@ -4374,8 +4437,11 @@
             (let ((s3-1 print-game-text))
               (format
                 (clear *temp-string*)
-                "~D/600 ~S"
+                "~D/~D ~S"
                 (the int (-> *game-info* skill-total))
+                (if (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+                    600
+                    normal-shop-orb-total)
                 (lookup-text! *common-text* (text-id progress-secrets-orbs-collected) #f)
                 )
               (s3-1 *temp-string* arg1 #f 44 (bucket-id hud-draw-hud-alpha))
@@ -4394,10 +4460,14 @@
            (let ((a0-33 arg1))
              (set! (-> a0-33 flags) (font-flags kerning middle middle-vert large))
              )
-           (let ((s4-1 print-game-text))
-             (format (clear *temp-string*) (lookup-text! *common-text* (text-id text-0080) #f))
-             (s4-1 *temp-string* arg1 #f 44 (bucket-id hud-draw-hud-alpha))
-             )
+           (case (-> *menu-secrets-array* (-> this selected-index) name)
+             (((text-id progress-secrets-kg-robot-intel))
+              (draw-shop-intel arg1 *kg-robot-intel-encoded-lines*))
+             ((progress-secrets-dark-maker-intel-id)
+              (draw-shop-intel arg1 *dark-maker-intel-encoded-lines*))
+             (else
+              (print-game-text (lookup-text! *common-text* (text-id text-0080) #f)
+                               arg1 #f 44 (bucket-id hud-draw-hud-alpha))))
            (progress-method-34 arg0)
            (progress-method-33 arg0 (-> *progress-work* footer))
            (let ((a0-40 arg1))

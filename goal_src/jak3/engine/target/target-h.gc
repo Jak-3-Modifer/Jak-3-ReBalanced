@@ -135,6 +135,7 @@
 (define-extern *blast-recover-mods* surface)
 
 ;; target-death
+(define-extern record-player-death! (function target symbol none))
 (define-extern pre-intro-play (function none))
 (define-extern intro-play (function none))
 (define-extern find-nearest-entity (function vector type entity))

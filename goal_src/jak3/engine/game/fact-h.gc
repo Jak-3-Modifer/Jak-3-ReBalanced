@@ -77,6 +77,9 @@
   )
 ;; ---actor-option
 
+(defconstant protect-hq-ammo-pack-option (the-as actor-option (ash 1 29)))
+(defconstant protect-hq-ammo-pack-size 20)
+
 
 (declare-type actor-group inline-array-class)
 (define-extern process-task-mask (function process task-mask))

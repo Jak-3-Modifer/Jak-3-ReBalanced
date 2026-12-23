@@ -1394,13 +1394,25 @@
 
 (defconstant temple-climb-world-orb-count 22)
 
-(defconstant volcano-world-orb-count 51)
+(defconstant volcano-extra-orb-save-mask (the-as game-items (ash 1 42)))
+(defconstant volcano-world-orb-count 52)
 
-(defconstant forest-world-orb-count 21)
+(defconstant forest-extra-orb-save-mask (the-as game-items (ash 1 41)))
+(defconstant forest-world-orb-count 22)
 
-(defconstant volcano-world-orb-mask (the-as uint64 (- (ash 1 volcano-world-orb-count) 1)))
+(defconstant volcano-world-orb-mask (the-as uint64 (- (ash 1 (- volcano-world-orb-count 1)) 1)))
 
-(defconstant forest-world-orb-mask (the-as uint64 (- (ash 1 forest-world-orb-count) 1)))
+(defun volcano-world-orbs-complete? ((game game-info))
+  (and (= (logand (-> game custom-orbs-mask-2) volcano-world-orb-mask) volcano-world-orb-mask)
+       (logtest? (-> game items) volcano-extra-orb-save-mask))
+  )
+
+(defconstant forest-world-orb-mask (the-as uint64 (- (ash 1 (- forest-world-orb-count 1)) 1)))
+
+(defun forest-world-orbs-complete? ((game game-info))
+  (and (= (logand (-> game custom-orbs-mask-3) forest-world-orb-mask) forest-world-orb-mask)
+       (logtest? (-> game items) forest-extra-orb-save-mask))
+  )
 
 (defconstant hero-temple-world-orb-count 76)
 
@@ -1481,9 +1493,9 @@
       (+! gp-0 4)
       (when (templex-orbs-complete? this)
         (+! completed-tasks 1))
-      (when (= (logand (-> this custom-orbs-mask-2) volcano-world-orb-mask) volcano-world-orb-mask)
+      (when (volcano-world-orbs-complete? this)
         (+! completed-tasks 1))
-      (when (= (logand (-> this custom-orbs-mask-3) forest-world-orb-mask) forest-world-orb-mask)
+      (when (forest-world-orbs-complete? this)
         (+! completed-tasks 1))
       (when (task-complete? this (game-task desert-bbush-custom-orbs))
         (+! completed-tasks 1)))
@@ -1502,6 +1514,35 @@
         0
         )
     )
+  )
+
+(defun refill-mission-ammo-once! ((game game-info) (reward-mask game-items))
+  (unless (logtest? (-> game items) reward-mask)
+    (let ((features (-> game features)))
+      (when (logtest? features (game-feature gun-yellow-1 gun-yellow-2 gun-yellow-3))
+        (set! (-> game gun-ammo 0) (get-max-ammo-for-gun game (pickup-type ammo-yellow))))
+      (when (logtest? features (game-feature gun-red-1 gun-red-2 gun-red-3))
+        (set! (-> game gun-ammo 1) (get-max-ammo-for-gun game (pickup-type ammo-red))))
+      (when (logtest? features (game-feature gun-blue-1 gun-blue-2 gun-blue-3))
+        (set! (-> game gun-ammo 2) (get-max-ammo-for-gun game (pickup-type ammo-blue))))
+      (when (logtest? features (game-feature gun-dark-1 gun-dark-2 gun-dark-3))
+        (set! (-> game gun-ammo 3) (get-max-ammo-for-gun game (pickup-type ammo-dark)))))
+    (logior! (-> game items) reward-mask))
+  (none)
+  )
+
+(defun refill-palace-ruins-patrol-start-ammo! ()
+  (refill-mission-ammo-once! *game-info* palace-patrol-ammo-claimed)
+  )
+
+(defun refill-sewer-checkpoint-ammo! ((game game-info))
+  (let ((point (-> game current-continue)))
+    (when (and point
+               (string= (-> point name) "sewg-checkpoint")
+               (task-node-closed? (game-task-node sewer-kg-met-introduction))
+               (not (task-node-closed? (game-task-node sewer-kg-met-resolution))))
+      (refill-mission-ammo-once! game sewer-checkpoint-ammo-claimed)))
+  (none)
   )
 
 (defmethod inc-death-count! ((this game-info))
@@ -1574,7 +1615,6 @@
     )
   (case mode
     (('dead 'life)
-     (+! (-> this total-deaths) 1)
      (+! (-> this continue-deaths) 1)
      (+! (-> this task-deaths) 1)
      (when *target*
@@ -1841,11 +1881,16 @@
                                       )
                                   (set-continue! *game-info* arg2 #t)
                                   (when arg3
-                                    (load-game *game-info* arg3)
+                                    (let ((claimed (logand (-> *game-info* items) mission-ammo-claimed-mask)))
+                                      (load-game *game-info* arg3)
+                                      (when (or (= arg1 'life) (= arg1 'try))
+                                        (logior! (-> *game-info* items) claimed)))
                                     (set! arg2 (get-current-continue-forced *game-info*))
                                     (reset-actors 'life)
                                     (send-event (handle->process (-> *game-info* auto-save-proc)) 'done)
                                     )
+                                  (when (= arg1 'life)
+                                    (refill-sewer-checkpoint-ammo! *game-info*))
                                   (suspend)
                                   (start arg0 arg2)
                                   (none)

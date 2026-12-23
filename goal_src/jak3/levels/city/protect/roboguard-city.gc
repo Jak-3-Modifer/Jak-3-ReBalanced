@@ -40,6 +40,13 @@
 (defglobalconstant protect-terry-warning-radius (meters 15))
 (define *protect-terry-volley-cooldown* (seconds 1.75))
 (define *protect-terry-last-volley-time* (the-as time-frame 0))
+(defconstant protect-terry-knockback-pair-window (seconds 4))
+(define *protect-terry-first-knockback-time* (the-as time-frame 0))
+(define *protect-terry-retreat?* #f)
+(define *protect-terry-retreat-start* (the-as time-frame 0))
+(define *protect-terry-retreat-origin* (new 'static 'vector :w 1.0))
+(define *protect-terry-retreat-away* (new 'static 'vector :w 0.0))
+
 
 ;; The missile process is used by Protect HQ, but Terry lives in CTYPESC,
 ;; which compiles before LCTYPROT.  Keep the shared type declarations here so
@@ -914,6 +921,44 @@
     )
   )
 
+(defun protect-terry-record-knockback! ((this roboguard-city))
+  (cond
+    (*protect-terry-retreat?* (none))
+    ((and (nonzero? *protect-terry-first-knockback-time*)
+          (<= (- (current-time) *protect-terry-first-knockback-time*) protect-terry-knockback-pair-window))
+     (set! *protect-terry-first-knockback-time* (the-as time-frame 0))
+     (vector-copy! *protect-terry-retreat-origin* (-> this root trans))
+     (vector-! *protect-terry-retreat-away* *protect-terry-retreat-origin* (target-pos 0))
+     (set! (-> *protect-terry-retreat-away* y) 0.0)
+     (when (< (vector-length *protect-terry-retreat-away*) (meters 0.01))
+       (vector-copy! *protect-terry-retreat-away* (-> this rotation-matrix fvec)))
+     (vector-xz-normalize! *protect-terry-retreat-away* 1.0)
+     (set-time! *protect-terry-retreat-start*)
+     (set! *protect-terry-retreat?* #t))
+    (else
+     (set-time! *protect-terry-first-knockback-time*)))
+  (none)
+  )
+
+(defun protect-terry-retreat-destination! ((this roboguard-city))
+  (let ((candidate (new 'stack-no-clear 'vector))
+        (projected (new 'stack-no-clear 'vector))
+        (direction (new 'stack-no-clear 'vector)))
+    (vector-copy! (-> this move-dest) (-> this root trans))
+    (let ((angles (new 'static 'array float 5
+                     (degrees 0) (degrees 40) (degrees -40) (degrees 80) (degrees -80))))
+      (dotimes (index 5)
+        (vector-copy! direction *protect-terry-retreat-away*)
+        (vector-rotate-around-y! direction direction (-> angles index))
+        (vector+float*! candidate *protect-terry-retreat-origin* direction (meters 16))
+        (when (and (closest-point-on-mesh (-> this nav) projected candidate (the-as nav-poly #f))
+                   (>= (vector-vector-xz-distance projected *protect-terry-retreat-origin*) (meters 10))
+                   (>= (vector-vector-xz-distance projected (target-pos 0)) (meters 10)))
+          (vector-copy! (-> this move-dest) projected)
+          (return #t)))))
+  #f
+  )
+
 (defstate roll-enter (roboguard-city)
   :virtual #t
   :event enemy-event-handler
@@ -1020,7 +1065,18 @@
           )
     )
   :trans (behavior ()
-    (if (and (time-elapsed? (-> self state-time) (-> self frustrate-roll-time))
+    (let ((retreat? (and (logtest? (-> self robo-flags) (robo-flag r15)) *protect-terry-retreat?*)))
+      (when (and retreat?
+                 (or (not *target*)
+                     (focus-test? *target* dead inactive)
+                     ;; Resume combat if terrain prevents a complete retreat.
+                     (time-elapsed? *protect-terry-retreat-start* (seconds 6))
+                     (and (>= (vector-vector-xz-distance (-> self root trans) *protect-terry-retreat-origin*) (meters 10))
+                          (>= (vector-vector-xz-distance (-> self root trans) (target-pos 0)) (meters 10)))))
+        (set! *protect-terry-retreat?* #f)
+        (go-virtual roll-exit)))
+    (if (and (not (and (logtest? (-> self robo-flags) (robo-flag r15)) *protect-terry-retreat?*))
+             (time-elapsed? (-> self state-time) (-> self frustrate-roll-time))
              (should-check-los? (-> self los) (seconds 0.6))
              )
         (go-virtual roll-exit)
@@ -1039,16 +1095,18 @@
     ;; which leaves a large Robo Guard stuck against geometry.  Project it onto
     ;; the mesh before supplying the nav state with a destination.
     (if (logtest? (-> self robo-flags) (robo-flag r15))
-        (let ((safe-dest (new 'stack-no-clear 'vector)))
-          (when (closest-point-on-mesh
-                  (-> self nav)
-                  safe-dest
-                  (-> self focus-pos)
-                  (the-as nav-poly #f))
-            (vector-copy! (-> self move-dest) safe-dest)
-            (roboguard-city-method-239 self)
-            )
-          )
+        (if (and *protect-terry-retreat?* *target*)
+            (begin
+              (protect-terry-retreat-destination! self)
+              (roboguard-city-method-239 self))
+            (let ((safe-dest (new 'stack-no-clear 'vector)))
+              (when (closest-point-on-mesh
+                      (-> self nav)
+                      safe-dest
+                      (-> self focus-pos)
+                      (the-as nav-poly #f))
+                (vector-copy! (-> self move-dest) safe-dest)
+                (roboguard-city-method-239 self))))
         (when (time-elapsed? (-> self last-update-chase-pos-time) (seconds 1))
           (squad-control-method-31
             (-> self squad)
@@ -1070,7 +1128,8 @@
       (vector-copy! (-> a0-9 target-pos) v1-25)
       )
     0
-    (when (time-elapsed? (-> self state-time) (-> self reaction-time))
+    (when (and (not (and (logtest? (-> self robo-flags) (robo-flag r15)) *protect-terry-retreat?*))
+               (time-elapsed? (-> self state-time) (-> self reaction-time)))
       (case (roboguard-city-method-235 self)
         ((2 3)
          (go-virtual roll-exit)
@@ -2265,7 +2324,8 @@
   (if (and (logtest? (-> this robo-flags) (robo-flag r15))
            (= arg0 *target*)
            )
-      (when (send-event
+      (when (and (not *protect-terry-retreat?*)
+                 (send-event
               arg0
               'attack
               arg1
@@ -2281,7 +2341,8 @@
                  (knock (knocked-type knocked-off))
                  )
                 )
-              )
+              ))
+        (protect-terry-record-knockback! this)
         (on-attack this (the-as process-focusable arg0))
         #t
         )
@@ -2335,10 +2396,19 @@
       (los-control-method-9 (-> this los) s5-0 (-> this focus-pos) 819.2 4096.0)
       )
     )
+  (when (and (logtest? (-> this robo-flags) (robo-flag r15))
+             *protect-terry-retreat?*
+             (> (-> this hit-points) 0.0)
+             (-> this nav)
+             (-> this next-state)
+             (not (or (= (-> this next-state name) 'roll-enter)
+                      (= (-> this next-state name) 'roll-chase))))
+    (go (method-of-object this roll-enter)))
   ;; Terry's roll is the miniboss contact attack. Its custom shock hit launches
   ;; Jak 10 m up and 10 m back; the cooldown prevents repeated hits every frame. Hate this attack but it makes terry terry-fying
   (when (and (logtest? (-> this robo-flags) (robo-flag r15))
              (logtest? (-> this robo-flags) (robo-flag r2))
+             (not *protect-terry-retreat?*)
              *target*
              (< (vector-vector-xz-distance (-> this root trans) (target-pos 0)) (meters 10))
              (time-elapsed? (-> this last-attack-time) (seconds 1.25))
@@ -2363,6 +2433,7 @@
              (not (focus-test? *target* dead inactive))
              (< (vector-vector-distance (-> this root trans) (target-pos 0))
                 *protect-terry-shock-radius*)
+             (not *protect-terry-retreat?*)
              (time-elapsed? *protect-terry-last-shock-time* *protect-terry-shock-cooldown*)
              )
     (when (send-event
@@ -2382,6 +2453,7 @@
               )
             )
       (set-time! *protect-terry-last-shock-time*)
+      (protect-terry-record-knockback! this)
       (sound-play "shock")
       (on-attack this *target*)
       )
@@ -2487,6 +2559,8 @@
     (set! (-> this root backup-collide-with) (-> boss-collide prim-core collide-with))
     )
   (set! (-> this hit-points) 250.0)
+  (set! *protect-terry-first-knockback-time* (the-as time-frame 0))
+  (set! *protect-terry-retreat?* #f)
   (set-time! (-> this last-attack-time))
   (set-time! *protect-terry-last-shock-time*)
   (set-time! *protect-terry-last-radius-pulse*)

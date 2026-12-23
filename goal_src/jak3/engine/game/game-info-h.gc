@@ -45,8 +45,19 @@
   (hero-temple-orb-70 32) ;; Collected Hero Temple orb 70; existing uint64 save field.
   (hero-temple-orb-71 33) ;; Collected Hero Temple orb 71.
   ;; Bits 34 and 35 were used by the retired orb debug toggles.
+  (kg-robot-intel 40)
   )
 ;; ---game-items
+
+(defconstant sewer-checkpoint-ammo-claimed (the-as game-items (ash 1 46)))
+;; Bit 45 belonged to the Palace cutscene callback and may have been set early.
+(defconstant palace-patrol-ammo-claimed (the-as game-items (ash 1 48)))
+;; The old Factory Assault callback could claim bit 44 before gameplay.
+(defconstant factory-assault-ammo-claimed (the-as game-items (ash 1 49)))
+(defconstant factory-boss-ammo-claimed (the-as game-items (ash 1 50)))
+(defconstant mission-ammo-claimed-mask
+  (logior sewer-checkpoint-ammo-claimed palace-patrol-ammo-claimed
+          factory-assault-ammo-claimed factory-boss-ammo-claimed))
 
 (define-extern hero-area-map-owned? (function symbol object))
 (define-extern hero-gun-laser-color-index (function int))

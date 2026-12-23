@@ -1,0 +1,331 @@
+; Rollback reference: Jak 3 Sand Shark (v-snake), before the buggy handling test.
+; Restore only these constants, not the complete wcar.gc file.
+; Original shared steering input rate: 8.0 per second.
+(define *v-snake-constants*
+  (new 'static 'rigid-body-vehicle-constants
+    :info (new 'static 'rigid-body-info
+      :mass 8.0
+      :inv-mass 0.125
+      :linear-damping 1.0
+      :angular-damping 1.0
+      :bounce-factor 0.4
+      :friction-factor 0.5
+      :cm-offset-joint (new 'static 'vector :y 409.6 :z -2048.0 :w 1.0)
+      :inertial-tensor-box (new 'static 'array meters 3 (meters 5) (meters 2.5) (meters 6.5))
+      )
+    :extra (new 'static 'rigid-body-object-extra-info
+      :max-time-step 0.033333335
+      :gravity (meters 40)
+      :idle-distance (meters 50)
+      :attack-force-scale 1.0
+      )
+    :name '*v-snake-constants*
+    :flags #x387318
+    :object-type (traffic-type vehicle-task)
+    :guard-type #xb
+    :vehicle-type (vehicle-type-u8 v-snake)
+    :engine (new 'static 'vehicle-engine-info
+      :max-torque 167772160.0
+      :inertia 16384.0
+      :drag 0.2
+      :idle-rpm 900.0
+      :clutch-min-rpm 2000.0
+      :clutch-max-rpm 5500.0
+      :min-rpm 600.0
+      :max-rpm 7500.0
+      :peak-torque-rpm 3800.0
+      :powerband-width-rpm 4100.0
+      )
+    :transmission (new 'static 'vehicle-transmission-info
+      :inertia 8192.0
+      :upshift-rpm 5500.0
+      :downshift-rpm 3200.0
+      :final-drive-ratio 14.0
+      :gear-ratio-array (new 'static 'array float 8 -2.25 3.375 2.25 1.5 1.0 0.0 0.0 0.0)
+      :gear-count 5
+      )
+    :handling (new 'static 'vehicle-handling-info
+      :max-engine-thrust (meters 50)
+      :inv-max-engine-thrust 0.0000048828124
+      :engine-response-rate 10.0
+      :engine-intake-factor 1.0
+      :brake-factor 3355443200.0
+      :turbo-boost-factor 0.75
+      :turbo-boost-duration (seconds 2)
+      :max-xz-speed (meters 30)
+      :player-turn-anim-bias 0.5
+      :player-turn-anim-max 1.0
+      :pilot-x-accel-factor 1.0
+      :pilot-y-accel-factor 1.0
+      :pilot-z-accel-factor 1.0
+      :ground-probe-distance (meters 3)
+      :cos-ground-effect-angle 0.42261827
+      :spring-lift-factor 1.0
+      :air-drag-factor 1.0
+      :steering-fin-angle 1820.4445
+      :steering-thruster-factor 1.0
+      :steering-thruster-max-gain 1.0
+      :steering-thruster-half-gain-speed (meters 30)
+      :tire-steering-angle 4369.067
+      :tire-steering-speed-factor 38912.0
+      :tire-steering-speed-bias 36864.0
+      :ackermann-factor 0.45
+      :tire-friction-factor 1.0
+      :tire-static-friction 2.178
+      :tire-static-friction-speed (meters 2)
+      :tire-dynamic-friction 1.4157
+      :tire-dynamic-friction-speed (meters 4)
+      :tire-inv-max-friction-speed 0.000024414063
+      :airfoil-factor 1.0
+      :drag-force-factor 0.35
+      :rolling-resistance 0.08
+      :speed-scrubbing-drag 10.0
+      :speed-limiting-drag 1.0
+      :pitch-control-factor 1.0
+      :roll-control-factor 1.0
+      :jump-thrust-factor 1.0
+      :buoyancy-factor 0.03
+      :water-drag-factor 0.25
+      :player-weight 122880.0
+      :air-roll-torque 81920.0
+      :air-pitch-torque 163840.0
+      :air-angular-damping 0.98
+      :hop-turn-torque 737280.0
+      :ground-torque-scale 0.55
+      :ai-steering-factor 1.0
+      :ai-throttle-factor 1.0
+      )
+    :turning-accel (meters 20)
+    :camera (new 'static 'vehicle-camera-info
+      :string-min-height (meters 4.5)
+      :string-max-height (meters 5)
+      :string-min-length (meters 5)
+      :string-max-length (meters 12.5)
+      :min-fov 15109.688
+      :max-fov 17476.268
+      :head-offset 8192.0
+      :foot-offset 4096.0
+      :normal-max-angle-offset 5461.3335
+      :air-max-angle-offset 5461.3335
+      :max-lookaround-speed 40960.0
+      :look-pos-array (new 'static 'inline-array vector 4
+        (new 'static 'vector :x -2048.0 :y 6144.0 :w 1.0)
+        (new 'static 'vector :x -20480.0 :y 19251.2 :w 1.0)
+        (new 'static 'vector :x 20480.0 :y 19251.2 :w 1.0)
+        (new 'static 'vector :y 19251.2 :z 20480.0 :w 1.0)
+        )
+      )
+    :sound (new 'static 'vehicle-sound-info
+      :engine-pitch-scale 0.5
+      :engine-pitch-mod-amp 0.05
+      :thrust-sound (static-sound-name "bike-thrust")
+      :scrape-sound (static-sound-name "snake-scrape")
+      :glance-sound (static-sound-name "snake-glance")
+      :impact-sound (static-sound-name "snake-crash")
+      :explode-sound (static-sound-name "car-explode")
+      :explode2-sound (static-sound-name "vehicle-explo-b")
+      :extra-sound (static-sound-name "snake-flutter")
+      :water-sound (static-sound-name "snake-water")
+      :jump-sound (static-sound-name "snake-hop")
+      :turbo-sound (static-sound-name "snake-boost")
+      :bank-replace '((wasall1 wassnake))
+      :idle-rpm 1300.0
+      :idle-pitch-scale 0.5
+      :idle-crossover-rpm 1000.0
+      :engine-rpm 4700.0
+      :engine-crossover-rpm 2500.0
+      :start-sound (static-sound-name "snake-start")
+      :stop-sound (static-sound-name "snake-stop")
+      :idle-sound (static-sound-name "snake-idle")
+      :engine-sound (static-sound-name "snake-steady")
+      :susp-creak-sound (static-sound-name "snake-bounce")
+      :susp-bottom-out-sound (static-sound-name "snake-bottom")
+      :susp-speed-threshold 61440.0
+      :tire-roll-sounds (new 'static 'inline-array vehicle-sound-loop-info 4
+        (new 'static 'vehicle-sound-loop-info
+          :sound (static-sound-name "snake-road")
+          :speed 40960.0
+          :min-speed 20480.0
+          :max-speed 61440.0
+          :pitch-offset -0.5
+          :pitch-scale 0.25
+          :min-pitch -2.0
+          )
+        (new 'static 'vehicle-sound-loop-info
+          :sound (static-sound-name "snake-dirt")
+          :speed 40960.0
+          :max-speed 40960.0
+          :pitch-offset -0.5
+          :pitch-scale 0.25
+          :min-pitch -2.0
+          )
+        (new 'static 'vehicle-sound-loop-info
+          :sound (static-sound-name "snake-sand")
+          :speed 40960.0
+          :max-speed 40960.0
+          :pitch-offset -0.5
+          :pitch-scale 0.25
+          :min-pitch -2.0
+          )
+        (new 'static 'vehicle-sound-loop-info
+          :sound (static-sound-name "snake-knobby")
+          :speed 40960.0
+          :min-speed 8192.0
+          :max-speed 40960.0
+          :pitch-scale 0.125
+          :min-pitch -0.2
+          :max-pitch 0.2
+          )
+        )
+      :tire-slide-sounds (new 'static 'inline-array vehicle-sound-loop-info 2
+        (new 'static 'vehicle-sound-loop-info
+          :sound (static-sound-name "snake-skid-road")
+          :speed 40960.0
+          :min-speed 8192.0
+          :max-speed 16384.0
+          :pitch-offset -0.0625
+          :pitch-scale 0.0625
+          :min-pitch -10.0
+          :max-pitch 10.0
+          )
+        (new 'static 'vehicle-sound-loop-info
+          :sound (static-sound-name "snake-skid-dirt")
+          :speed 40960.0
+          :min-speed 8192.0
+          :max-speed 16384.0
+          :pitch-offset -0.0625
+          :pitch-scale 0.0625
+          :min-pitch -10.0
+          :max-pitch 10.0
+          )
+        )
+      )
+    :particles (new 'static 'vehicle-particle-info
+      :headlight-count 2
+      :taillight-count 2
+      :thruster-flame-width (meters 0.6)
+      :thruster-flame-length (meters 2)
+      :thruster-local-pos (new 'static 'inline-array vector 2
+        (new 'static 'vector :x 1638.4 :y 4505.6 :z -15564.8 :w 1.0)
+        (new 'static 'vector :x -1638.4 :y 4505.6 :z -15564.8 :w 1.0)
+        )
+      :exhaust-local-pos (new 'static 'inline-array vector 2
+        (new 'static 'vector :x 1638.4 :y 4096.0 :z -15974.4 :w 1.0)
+        (new 'static 'vector :x -1638.4 :y 4096.0 :z -15974.4 :w 1.0)
+        )
+      :exhaust-local-dir (new 'static 'inline-array vector 2 (new 'static 'vector :z -1.0 :w 1.0) (new 'static 'vector :z -1.0 :w 1.0))
+      :smoke-local-pos (new 'static 'inline-array vector 2
+        (new 'static 'vector :x 1638.4 :y 4096.0 :z -13926.4 :w 1.0)
+        (new 'static 'vector :x -1638.4 :y 4096.0 :z -13926.4 :w 1.0)
+        )
+      :smoke-local-vel (new 'static 'inline-array vector 2
+        (new 'static 'vector :x 12288.0 :w 1.0)
+        (new 'static 'vector :x -12288.0 :w 1.0)
+        )
+      :headlight-local-pos (new 'static 'inline-array vector 3
+        (new 'static 'vector :x 2867.2 :y 2048.0 :z 10240.0 :w 1.0)
+        (new 'static 'vector :x -2867.2 :y 2048.0 :z 10240.0 :w 1.0)
+        (new 'static 'vector)
+        )
+      :taillight-local-pos (new 'static 'inline-array vector 2
+        (new 'static 'vector :x 3276.8 :y 3276.8 :z -14131.2 :w 1.0)
+        (new 'static 'vector :x -3276.8 :y 3276.8 :z -14131.2 :w 1.0)
+        )
+      )
+    :damage (new 'static 'vehicle-damage-info
+      :inv-toughness-factor 1.0
+      :hit-points 39.996
+      :inv-hit-points 0.025002502
+      :hit-threshold 8192.0
+      :hit-small 102400.0
+      :hit-big 131072.0
+      :hit-deadly 286720.0
+      :impact-damage-factor 0.3333
+      )
+    :physics-model (new 'static 'vehicle-physics-model-info
+      :inv-lift-thruster-count 1.0
+      :engine-thrust-local-pos (new 'static 'vector :w 1.0)
+      :brake-local-pos (new 'static 'vector :w 1.0)
+      :wheel-count 4
+      :drive-wheel-count 2
+      :front-wheel (new 'static 'vehicle-wheel-info
+        :local-pos (new 'static 'vector :x 1843.2 :y 901.12 :z 7864.32 :w 1.0)
+        :flags (vehicle-wheel-flag vwf1 vwf3 vwf4)
+        :inertia 6144000.0
+        :radius 3399.68
+        :susp-arm-length 5939.2
+        :steer-arm-length 1638.4
+        :scale 1.2
+        :travel 4055.04
+        :probe-y-offset -2580.48
+        :width 3276.8
+        :suspension-spring 0.6
+        :suspension-damping 0.3
+        :forward-grip 0.9
+        :side-grip 1.0
+        :max-brake-torque 1.0
+        :camber 546.13336
+        :settle-pos 0.78
+        :probe-radius 2457.6
+        :tread-texture "tread-snake"
+        )
+      :rear-wheel (new 'static 'vehicle-wheel-info
+        :local-pos (new 'static 'vector :x 1351.68 :y 1638.4 :z -12083.2 :w 1.0)
+        :flags (vehicle-wheel-flag vwf0 vwf1 vwf2 vwf3 vwf5)
+        :inertia 10240000.0
+        :radius 3399.68
+        :susp-arm-length 8069.12
+        :steer-arm-length 1638.4
+        :scale 1.5
+        :travel 4300.8
+        :probe-y-offset -4710.4
+        :width 3276.8
+        :suspension-spring 0.5
+        :suspension-damping 0.3
+        :forward-grip 1.5
+        :side-grip 1.0
+        :max-brake-torque 1.0
+        :camber 1820.4445
+        :settle-pos 0.76
+        :probe-radius 2867.2
+        :tread-texture "tread-snake"
+        )
+      )
+    :setup (new 'static 'vehicle-setup-info
+      :settle-height 5324.8
+      :settle-rot-x 764.5866
+      :shadow-bot-clip -61440.0
+      :shadow-locus-dist 204800.0
+      :color-option-count 1
+      :color (new 'static 'inline-array vector 1 (new 'static 'vector :x 1.0 :y 1.0 :z 1.0 :w 1.0))
+      :gun-yaw-min -65536.0
+      :gun-yaw-max 65536.0
+      :gun-pitch-min -16384.0
+      :gun-pitch-max 16384.0
+      )
+    :rider (new 'static 'vehicle-rider-info
+      :seat-count 2
+      :rider-stance #x2
+      :grab-rail-array #f
+      :seat-array (new 'static 'inline-array vehicle-seat-info 4
+        (new 'static 'vehicle-seat-info
+          :position (new 'static 'vector :x -2252.8 :y 819.2 :z -720.896 :w (the-as float #x10000))
+          )
+        (new 'static 'vehicle-seat-info
+          :position (new 'static 'vector :x 2252.8 :y 819.2 :z -720.896 :w (the-as float #x20000))
+          )
+        (new 'static 'vehicle-seat-info)
+        (new 'static 'vehicle-seat-info)
+        )
+      :rider-hand-offset (new 'static 'inline-array vector 2
+        (new 'static 'vector :x 1310.72 :y 409.6 :z -614.4 :w 1.0)
+        (new 'static 'vector :x -1310.72 :y 409.6 :z -409.6 :w 1.0)
+        )
+      :attach-point-array #f
+      )
+    :explosion #f
+    :explosion-part #xda
+    :debris #f
+    :name-text (text-id progress-inventory-v-snake)
+    )
+  )

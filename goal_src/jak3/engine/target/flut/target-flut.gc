@@ -3013,6 +3013,7 @@
     )
   :trans (-> target-hit trans)
   :code (behavior ((arg0 symbol))
+    (record-player-death! self arg0)
     (set! (-> self control unknown-word04) (the-as uint #f))
     (logior! (-> self focus-status) (focus-status dead))
     (set! (-> self neck flex-blend) 0.0)
