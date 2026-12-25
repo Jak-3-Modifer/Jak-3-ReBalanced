@@ -69,10 +69,9 @@ Please note that because the mod is actively being balanced, gameplay values may
 
 ## 🔫 Weapons & Ammo
 
-- Beam Reflexor ammo consumption increased to **6**
-- Beam Reflexor ammo consumption becomes **8** with the increased-deflections upgrade
+- Beam Reflexor ammo consumption increased to **4**
+- Beam Reflexor ammo consumption becomes **5** with the increased-deflections upgrade
 - Most weapons begin with no ammunition
-- The Scatter Gun begins with only **1 shot**
 - Needle Lazer costs **6 ammo** before Ammo Efficiency
 - Needle Lazer costs **3 ammo** after Ammo Efficiency
 - Blaster ammo pickups give **5 ammo instead of 10**
@@ -92,10 +91,11 @@ Please note that because the mod is actively being balanced, gameplay values may
 - Light Jak's melee and shield attacks damage Eco Creatures and Dark Bipedals
 - Use of Weapons in Light Jak mode causes greater damage to Eco Creatures and Dark Bipedals
 - Light Eco pickups provide less to the meter
-- Certain missions encourage the use of **Light Freeze**
+- Certain missions encourage the use of **Light Freeze** or **Light Shield**
 - Dark Jak is immune to attacks from Dark Bipedals and Eco Creatures
 - Most Green Eco pickups have been replaced with Light Eco pickups
 - Dark Jak can wield the morph gun, but can't deal damage to Dark Bipedals/Dark Satalite/Eco Creatures
+- Dark Jak buffs the morph gun by +1 damage output
 - Press L1 + R1 to use Dark Strike 
 
 ---
@@ -108,8 +108,8 @@ Changes include:
 
 - Arena challenges involving:
   - Time limits
-  - No-damage objectives
-  - Unlimited-ammo variants
+  - No-damage objective
+  - Ammo conversation 
 - Kangarats flee faster while Jak rides Lizard
 - **Catch Lizards** now uses the Tough Puppy
 - Artifact Race 1 has a stricter time limit
@@ -127,6 +127,7 @@ Changes include:
 - The Mine Train travels faster
 - **Beat Kleiver's Turret Score** has been altered
 - Sniper Cannons can kill Jak in one shot
+- Precursor Boss is slightly altered
 
 ---
 
@@ -153,7 +154,7 @@ Enemy behavior has been adjusted to make encounters more dangerous and varied.
 - Metal Head Beasts award **1 Skull Gem per kill**
 - Precursor Robot attacks are faster
 - The Precursor Robot fight contains an additional stage
-- Destroyed robot enemies can damage Jak with their explosions
+- KG Robots deal explosive damage upon death at 3 meters
 - Spider Bots have one mission-specific exception
 - Destroyed Marauder vehicles can damage the player
 - Marauder chase variants fire rapid **four-shot bursts**
