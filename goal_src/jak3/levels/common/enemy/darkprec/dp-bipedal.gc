@@ -215,6 +215,9 @@
    (next-attack-check          time-frame)
    (stagger-resistant-until    time-frame)
    (pursuing-focus?            symbol)
+   (melee-reserved?             symbol)
+   (melee-last-start            time-frame)
+   (melee-last-finish           time-frame)
    )
   (:state-methods
     de-ambush
@@ -244,6 +247,28 @@
     (get-turret-actor (_type_) entity-actor)
     )
   )
+
+(defun dp-bipedal-melee-turn? ((this dp-bipedal))
+  "Coordinate nearby siblings without coupling separate spawners or distant encounters."
+  (let ((parent (-> this parent)))
+    (when parent
+      (let ((sibling (-> parent 0 child)))
+        (while sibling
+          (let ((other-process (ppointer->process sibling)))
+            (when (and other-process (not (= other-process this)) (type? other-process dp-bipedal))
+              (let ((other (as-type other-process dp-bipedal)))
+                (when (and (> (-> other hit-points) 0.0)
+                           (< (vector-vector-xz-distance (-> this root trans) (-> other root trans)) (meters 25)))
+                  (when (or (-> other melee-reserved?)
+                            (and (> (-> other melee-last-finish) 0)
+                                 (not (time-elapsed? (-> other melee-last-finish) (seconds 0.8))))
+                            (and (focus-close? other)
+                                 (>= (-> other next-attack-check) (- (current-time) (seconds 0.3)))
+                                 (> (-> this melee-last-start) 0)
+                                 (< (-> other melee-last-start) (-> this melee-last-start))))
+                    (return #f))))))
+          (set! sibling (-> sibling 0 brother))))))
+  #t)
 
 
 (define *fact-info-dp-bipedal-defaults*
@@ -1455,9 +1480,13 @@
         :delay (empty-form)
         )
       (cond
-        ((< (-> self state-stack length) (-> self state-stack allocated-length))
+        ((and (dp-bipedal-melee-turn? self)
+              (< (-> self state-stack length) (-> self state-stack allocated-length)))
          (set! (-> self state-stack (-> self state-stack length)) (method-of-object self attack-close))
          (+! (-> self state-stack length) 1)
+         )
+        ((not (dp-bipedal-melee-turn? self))
+         (nop!)
          )
         (else
           (format
@@ -1838,7 +1867,7 @@
           (t9-0)
           )
       )
-    (when (focus-close? self)
+    (when (and (focus-close? self) (dp-bipedal-melee-turn? self))
       (set! (-> self pursuing-focus?) #f)
       (go-virtual attack-close))
 
@@ -1903,7 +1932,7 @@
           ;; Leave enough room to turn in place when already next to the target.
           ((and (get-focus! self)
                 (> (vector-vector-xz-distance (-> self root trans) (-> self focus-pos)) (meters 1)))
-           (set! (-> self pursuing-focus?) #t)
+           (set! (-> self pursuing-focus?) (dp-bipedal-melee-turn? self))
            (go-virtual hostile))))))
   :code (behavior ()
     (ja-channel-push! 1 (seconds 0.2))
@@ -2092,6 +2121,8 @@
   :event enemy-event-handler
   :enter (behavior ()
     (logior! (-> self enemy-flags) (enemy-flag lock-focus))
+    (set! (-> self melee-reserved?) #t)
+    (set-time! (-> self melee-last-start))
     (let* ((v1-7 *game-info*)
            (v0-2 (+ (-> v1-7 attack-id) 1))
            )
@@ -2100,6 +2131,8 @@
       )
     )
   :exit (behavior ()
+    (set! (-> self melee-reserved?) #f)
+    (set-time! (-> self melee-last-finish))
     (logclear! (-> self enemy-flags) (enemy-flag lock-focus))
     (if (logtest? (-> self enemy-flags) (enemy-flag dangerous-backup))
         (logior! (-> self focus-status) (focus-status dangerous))
@@ -3346,6 +3379,12 @@
     (set! (-> this fact pickup-amount) 1.0)
     (set! (-> this fact pickup-spawn-amount) 1.0)
     )
+  (when (or (= (level-status? *level* 'precura #f) 'active)
+            (= (level-status? *level* 'precurb #f) 'active)
+            (= (level-status? *level* 'precurc #f) 'active)
+            (= (level-status? *level* 'precurd #f) 'active))
+    (set! (-> this fact pickup-amount) 0.0)
+    (set! (-> this fact pickup-spawn-amount) 0.0))
   (set! (-> this state-stack) (new 'process 'boxed-array state 4))
   (set! (-> this state-stack length) 0)
   (set! (-> this root pause-adjust-distance) 163840.0)
@@ -3387,6 +3426,9 @@
       )
   (set-time! (-> this on-screen-timer))
   (set! (-> this next-attack-check) 0)
+  (set! (-> this melee-reserved?) #f)
+  (set! (-> this melee-last-start) 0)
+  (set! (-> this melee-last-finish) 0)
   (set! (-> this stagger-resistant-until) 0)
   (set! (-> this pursuing-focus?) #f)
   (set! (-> this minimap) #f)

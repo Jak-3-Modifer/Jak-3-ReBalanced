@@ -364,6 +364,18 @@
   )
 
 ;; WARN: disable def twice: 182. This may happen when a cond (no else) is nested inside of another conditional, but it should be rare.
+(defmethod msg-for-incoming-attack ((this crimson-guard) (attacker process) (message event-message-block) (damage float))
+  ;; Guards have a knocked animation; keep Morph Gun hits on that reaction.
+  (let ((reaction ((method-of-type enemy msg-for-incoming-attack) this attacker message damage)))
+    (if (and (= reaction 'hit)
+             (logtest? (penetrate jak-yellow-shot jak-red-shot jak-blue-shot jak-dark-shot)
+                       (-> this incoming penetrate-using)))
+        'hit-knocked
+        reaction
+        )
+      )
+  )
+
 (defmethod event-handler ((this crimson-guard) (arg0 process) (arg1 int) (arg2 symbol) (arg3 event-message-block))
   "Commmon handler for events."
   (local-vars (v0-0 object))

@@ -225,12 +225,17 @@
 (defun hero-wascity-npc-shop-draw-menu ()
   (let* ((font (new 'stack 'font-context *font-default-matrix* 94 60 0.0
                     (font-color white) (font-flags shadow kerning large)))
-         (blue (hero-wascity-npc-shop-price *hero-wascity-npc-shop-slot* 0))
-         (purple (hero-wascity-npc-shop-price *hero-wascity-npc-shop-slot* 1))
-         (gold (hero-wascity-npc-shop-price *hero-wascity-npc-shop-slot* 2))
-         (orbs (hero-wascity-npc-shop-price *hero-wascity-npc-shop-slot* 3))
-         (purchased? (logtest? (-> *hero-npc-shop-info* purchases) 1))
-         (blueprint? (logtest? (-> *hero-npc-shop-info* blueprints) 1))
+         (compass? (= *hero-wascity-trade-selection* 1))
+         (blue (if compass? 0 (hero-wascity-npc-shop-price *hero-wascity-npc-shop-slot* 0)))
+         (purple (if compass? 0 (hero-wascity-npc-shop-price *hero-wascity-npc-shop-slot* 1)))
+         (gold (if compass? 0 (hero-wascity-npc-shop-price *hero-wascity-npc-shop-slot* 2)))
+         (orbs (if compass? 10 (hero-wascity-npc-shop-price *hero-wascity-npc-shop-slot* 3)))
+         (purchased? (if compass?
+                         (logtest? (-> *game-info* items) (the-as game-items (ash 1 52)))
+                         (logtest? (-> *hero-npc-shop-info* purchases) 1)))
+         (blueprint? (if compass?
+                         (logtest? (-> *game-info* purchase-secrets) (game-secrets gs62))
+                         (logtest? (-> *hero-npc-shop-info* blueprints) 1)))
          (funded? (and (>= (-> *game-info* hero-artifacts 0) blue)
                        (>= (-> *game-info* hero-artifacts 1) purple)
                        (>= (-> *game-info* hero-artifacts 2) gold)
@@ -278,12 +283,13 @@
       94 60 324 0.50 (font-color cyan) #t)
     (hero-wascity-npc-shop-draw-label font "WASTELANDER MERCHANT"
       94 88 324 0.23 (font-color menu-flag-off) #t)
-    (hero-wascity-npc-shop-draw-label font "Protection I"
+    (hero-wascity-npc-shop-draw-label font (if compass? "Compass Upgrade" "Protection I")
       104 128 304 0.40 (font-color white) #f)
-    (hero-wascity-npc-shop-draw-label font "Armor upgrade"
+    (hero-wascity-npc-shop-draw-label font (if compass? "Adds N, S, E, W" "Armor upgrade")
       104 152 304 0.24 (font-color menu-flag-off) #f)
     (hero-wascity-npc-shop-draw-label font
-      (if blueprint? "Blueprint owned" "Blueprint required")
+      (if compass? (if blueprint? "Compass owned" "Buy the Compass first")
+          (if blueprint? "Blueprint owned" "Blueprint required"))
       104 171 304 0.23 (if blueprint? (font-color green) (font-color red)) #f)
 
     (hero-wascity-npc-shop-draw-label font "RESOURCE"
@@ -315,10 +321,10 @@
       (cond
         (*hero-wascity-rob-pending?* "Rob selected - exit to raise alert")
         (purchased? "Upgrade already owned.")
-        ((not blueprint?) "Protection I blueprint required.")
+        ((not blueprint?) (if compass? "Compass purchase required." "Protection I blueprint required."))
         ((not funded?) "Insufficient resources - see red amounts.")
         (else "All requirements met. Ready to purchase."))
-      94 319 230 0.18
+      94 294 324 0.18
       (cond (purchased? (font-color green))
             (available? (font-color cyan))
             (else (font-color red))) #t)
@@ -331,11 +337,17 @@
             (available? (font-color cyan))
             (else (font-color menu-flag-off))) #t)
     (hero-wascity-npc-shop-draw-label font
-      (if (= *hero-wascity-trade-selection* 1) "> Rob <" "Rob")
-      326 319 90 0.30
-      (if (= *hero-wascity-trade-selection* 1) (font-color cyan) (font-color white)) #t)
-    (hero-wascity-npc-shop-draw-label font "<PAD_DPAD_UP_DOWN> Select"
-      104 295 304 0.20 (font-color white) #t)
+      (if (= *hero-wascity-trade-selection* 0) "> Protection <" "Protection")
+      94 319 120 0.23
+      (if (= *hero-wascity-trade-selection* 0) (font-color cyan) (font-color white)) #t)
+    (hero-wascity-npc-shop-draw-label font
+      (if compass? "> Compass <" "Compass")
+      218 319 120 0.23
+      (if compass? (font-color cyan) (font-color white)) #t)
+    (hero-wascity-npc-shop-draw-label font
+      (if (= *hero-wascity-trade-selection* 2) "> Rob <" "Rob")
+      342 319 76 0.23
+      (if (= *hero-wascity-trade-selection* 2) (font-color cyan) (font-color white)) #t)
     (hero-wascity-npc-shop-draw-label font "<PAD_TRIANGLE>/<PAD_CIRCLE> Exit"
       252 342 166 0.26 (font-color white) #t))
   (none))
@@ -914,6 +926,17 @@
       (else (sound-play "menu-back"))))
   (none))
 
+(defun hero-wascity-compass-upgrade-buy! ()
+  (if (and (logtest? (-> *game-info* purchase-secrets) (game-secrets gs62))
+           (not (logtest? (-> *game-info* items) (the-as game-items (ash 1 52))))
+           (>= (-> *game-info* skill) 10.0))
+      (begin
+        (-! (-> *game-info* skill) 10.0)
+        (logior! (-> *game-info* items) (the-as game-items (ash 1 52)))
+        (sound-play "menu-pick"))
+      (sound-play "menu-back"))
+  (none))
+
 (define *hero-wascity-trade-radius* (meters 3))
 ;; Symbol value slots hold only 32 bits; keep the complete 64-bit handle here.
 (define *hero-wascity-trade-arrow-storage* (new 'static 'array handle 1))
@@ -1052,13 +1075,17 @@
                  (format #t "[wascity-alert] robbery confirmed on menu exit~%"))
                (hero-wascity-npc-shop-close!))
               ((cpad-pressed? 0 up down)
-               (set! *hero-wascity-trade-selection* (- 1 *hero-wascity-trade-selection*))
+               (set! *hero-wascity-trade-selection*
+                     (if (cpad-pressed? 0 down)
+                         (if (= *hero-wascity-trade-selection* 2) 0 (+ *hero-wascity-trade-selection* 1))
+                         (if (= *hero-wascity-trade-selection* 0) 2 (- *hero-wascity-trade-selection* 1))))
                (cpad-clear! 0 up down))
               ((cpad-pressed? 0 x)
                (cpad-clear! 0 x)
-               (if (= *hero-wascity-trade-selection* 1)
-                   (set! *hero-wascity-rob-pending?* #t)
-                   (hero-wascity-npc-shop-buy!))))))))
+               (case *hero-wascity-trade-selection*
+                 ((0) (hero-wascity-npc-shop-buy!))
+                 ((1) (hero-wascity-compass-upgrade-buy!))
+                 (else (set! *hero-wascity-rob-pending?* #t)))))))))
       ((and (= *master-mode* 'game) (not *popup-menu-open*)
             (task-node-closed? (game-task-node wascity-bbush-get-to-23-resolution))
             (hero-wascity-npc-shop-in-area?))

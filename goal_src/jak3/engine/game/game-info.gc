@@ -1535,6 +1535,20 @@
   (refill-mission-ammo-once! *game-info* palace-patrol-ammo-claimed)
   )
 
+(defun refill-tower-start-ammo! ()
+  (let ((game *game-info*))
+    (unless (logtest? (-> game items) tower-start-ammo-claimed)
+      (let ((features (-> game features)))
+        (when (logtest? features (game-feature gun-yellow-1 gun-yellow-2 gun-yellow-3))
+          (set! (-> game gun-ammo 0) (get-max-ammo-for-gun game (pickup-type ammo-yellow))))
+        (when (logtest? features (game-feature gun-red-1 gun-red-2 gun-red-3))
+          (set! (-> game gun-ammo 1) (get-max-ammo-for-gun game (pickup-type ammo-red))))
+        (when (logtest? features (game-feature gun-blue-1 gun-blue-2 gun-blue-3))
+          (set! (-> game gun-ammo 2) (get-max-ammo-for-gun game (pickup-type ammo-blue)))))
+      (logior! (-> game items) tower-start-ammo-claimed)))
+  (none)
+  )
+
 (defun refill-sewer-checkpoint-ammo! ((game game-info))
   (let ((point (-> game current-continue)))
     (when (and point

@@ -2243,7 +2243,8 @@
   (let ((s3-0 (-> arg2 pickup-type))
         ;; Standard yellow-ammo pickups give five rounds.
         (f30-0 (if (and (= (-> arg2 pickup-type) (pickup-type ammo-yellow))
-                        (not (logtest? protect-hq-ammo-pack-option (-> arg2 options))))
+                        (not (logtest? (logior protect-hq-ammo-pack-option towerb-ammo-pack-option)
+                                       (-> arg2 options))))
                    5.0
                    (-> arg2 pickup-spawn-amount)
                    )
@@ -2679,7 +2680,8 @@
                )
          (set! (-> sv-56 pickup-spawn-amount) (the float sv-72))
          (set! sv-80 (if (and (= s2-0 (pickup-type ammo-yellow))
-                             (not (logtest? protect-hq-ammo-pack-option (-> sv-56 options))))
+                             (not (logtest? (logior protect-hq-ammo-pack-option towerb-ammo-pack-option)
+                                            (-> sv-56 options))))
                          10
                          sv-72))
          (set! sv-40 (process-spawn

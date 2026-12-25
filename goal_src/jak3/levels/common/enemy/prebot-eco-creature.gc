@@ -709,10 +709,11 @@
       )
   )
 
-(defun eco-creature-blocked-attack? ((arg0 event-message-block))
+(defun eco-creature-blocked-attack? ((attacker object) (arg0 event-message-block))
   "True for Jak's Morph-Gun shots and Dark Jak attacks."
   (let ((attack (the-as attack-info (-> arg0 param 1))))
-    (or (darkjak-player-gun-attack? attack)
+    (or (type? attacker gun-yellow-shot-2)
+        (darkjak-player-gun-attack? attack)
         (and (= (-> attack mode) 'gravity-end)
              (not (lightjak-player-gun-attack? attack)))
         (eco-creature-blocked-penetrate? (-> attack penetrate-using))
@@ -811,7 +812,7 @@
 
 (defmethod get-damage-from-attack ((this prebot-large-eco-creature) (arg0 object) (arg1 event-message-block))
   "Gun damage requires Light Jak; Dark Jak attacks remain ineffective."
-  (if (or (eco-creature-blocked-attack? arg1)
+  (if (or (eco-creature-blocked-attack? arg0 arg1)
           (eco-creature-blocked-penetrate? (-> this incoming penetrate-using)))
       0.0
       ((method-of-type enemy get-damage-from-attack) this arg0 arg1))
@@ -857,7 +858,7 @@
        ((eco-creature-darkjak-target? arg0)
         #f
         )
-       ((eco-creature-blocked-attack? arg3)
+       ((eco-creature-blocked-attack? arg0 arg3)
         #f
         )
        (else

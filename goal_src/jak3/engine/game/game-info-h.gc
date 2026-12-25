@@ -55,9 +55,11 @@
 ;; The old Factory Assault callback could claim bit 44 before gameplay.
 (defconstant factory-assault-ammo-claimed (the-as game-items (ash 1 49)))
 (defconstant factory-boss-ammo-claimed (the-as game-items (ash 1 50)))
+(defconstant tower-start-ammo-claimed (the-as game-items (ash 1 51)))
 (defconstant mission-ammo-claimed-mask
   (logior sewer-checkpoint-ammo-claimed palace-patrol-ammo-claimed
-          factory-assault-ammo-claimed factory-boss-ammo-claimed))
+          factory-assault-ammo-claimed factory-boss-ammo-claimed
+          tower-start-ammo-claimed))
 
 (define-extern hero-area-map-owned? (function symbol object))
 (define-extern hero-gun-laser-color-index (function int))

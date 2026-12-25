@@ -79,6 +79,7 @@
 
 (defconstant protect-hq-ammo-pack-option (the-as actor-option (ash 1 29)))
 (defconstant protect-hq-ammo-pack-size 20)
+(defconstant towerb-ammo-pack-option (the-as actor-option (ash 1 30)))
 
 
 (declare-type actor-group inline-array-class)

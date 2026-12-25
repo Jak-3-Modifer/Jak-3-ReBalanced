@@ -583,18 +583,22 @@
     ;; collision and Jak falls through it.
     (until #f
       (tow-energy-bridge-update-darkjak-collision! self)
-      ;; Bridge 1 is the high-Z bridge at the start of the Tower section.
-      ;; Trigger its instruction once, show it for four seconds, and then keep
-      ;; it consumed for the rest of this mission attempt.
+      ;; The first bridge prompts near itself; the second prompts at its
+      ;; approach point once this bridge reaches the active state.
+      (let ((prompt-pos (new 'stack 'vector)))
+        (set! (-> prompt-pos x) (meters -168.86))
+        (set! (-> prompt-pos y) (meters 148.16))
+        (set! (-> prompt-pos z) (meters 409.24))
       (when (and *target*
-                 (> (-> self root trans z) (meters 400))
-                 (< (vector-vector-xz-distance (-> self root trans) (get-trans *target* 0)) (meters 25))
+                 (if (> (-> self root trans z) (meters 400))
+                     (< (vector-vector-xz-distance (-> self root trans) (target-pos 0)) (meters 25))
+                     (< (vector-vector-distance (target-pos 0) prompt-pos) (meters 25)))
                  (not (-> self prompt-complete))
                  (not (and (focus-test? *target* dark) (nonzero? (-> *target* darkjak))))
                  )
         (set! (-> self prompt-complete) #t)
         (set-time! (-> self prompt-time))
-        )
+        ))
       (when (and (-> self prompt-complete)
                  (not (time-elapsed? (-> self prompt-time) (seconds 4)))
                  )
@@ -609,7 +613,7 @@
           (format
             (clear *temp-string*)
             "Press ~S to summon Dark Power"
-            (lookup-text! *common-text* (text-id progress-controls-pad-r2) #f)
+            (lookup-text! *common-text* (text-id progress-controls-pad-l2) #f)
             )
           (print-game-text *temp-string* font-ctx #f 44 (bucket-id hud-draw-hud-alpha))
           )

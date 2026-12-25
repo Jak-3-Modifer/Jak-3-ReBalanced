@@ -1920,7 +1920,12 @@
                     (not (focus-test? *target* grabbed))
                     (not (logtest? (-> *game-info* items) factory-boss-ammo-claimed))
                     (task-node-open? (game-task-node factory-boss-resolution)))
-               (refill-mission-ammo-once! *game-info* factory-boss-ammo-claimed))))))
+               (refill-mission-ammo-once! *game-info* factory-boss-ammo-claimed))
+              ((and (= (-> inside name) 'towera)
+                    (not (focus-test? *target* grabbed))
+                    (not (logtest? (-> *game-info* items) tower-start-ammo-claimed))
+                    (task-node-open? (game-task-node tower-destroy-climb)))
+               (refill-tower-start-ammo!))))))
       (update-mine-world-orbs!)
       (update-hero-temple-world-orbs!)
       (set! *world-orb-completion-remaining*
