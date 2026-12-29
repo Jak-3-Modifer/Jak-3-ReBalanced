@@ -1692,4 +1692,3 @@
   (kheap-alloc (define *fallback-text-heap* (new 'global 'kheap)) (* 80 1024))
   (define *fallback-text* (the game-text-info #f)))
 
-(defconstant progress-secrets-dark-maker-intel-id #x1371)

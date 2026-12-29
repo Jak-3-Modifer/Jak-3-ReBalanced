@@ -1207,7 +1207,27 @@
     (sound-stop (-> self sound-id))
     )
   :trans (behavior ()
+    ;; B-5 only uses its fast cycle while Light Freeze is active.  Restore the
+    ;; authored cycle as soon as the mode ends.
+    (let ((name (res-lump-struct (-> self entity) 'name string)))
+      (when (string= name "fac-move-plat-b-5")
+        (set! (-> self sync period)
+              (the-as uint
+                (if (and *target* (= (-> *target* state) target-lightjak-freeze))
+                    (seconds 0.15)
+                    (seconds 1.2))))
+        )
+      )
     (set! (-> self path-pos) (get-norm! (-> self sync) 0))
+    ;; The second Indax introduction ends when control returns to Jak.
+    ;; Halve the authored paths during this stage only when Jak is active:
+    ;; b-2 is 18 m and b-3 is 16 m.  Daxter keeps the full authored paths.
+    (when (and *target*
+               (task-node-closed? (game-task-node factory-assault-indax-2-introduction))
+               (not (focus-test? *target* indax))
+               (or (string= (res-lump-struct (-> self entity) 'name string) "fac-move-plat-b-2")
+                   (string= (res-lump-struct (-> self entity) 'name string) "fac-move-plat-b-3")))
+      (set! (-> self path-pos) (* (-> self path-pos) 0.5)))
     ;; b-4's authored path is 36 m long.  Restrict its normalized path travel
     ;; to 20 m from its start point while retaining the normal cycle timing.
     (when (string= (res-lump-struct (-> self entity) 'name string) "fac-move-plat-b-4")

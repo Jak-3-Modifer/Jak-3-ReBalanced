@@ -184,7 +184,8 @@
 
 
 (deftype hud-health (hud)
-  ()
+  ((mine-eco-force? symbol)
+   (mine-eco-was-show? symbol))
   )
 
 

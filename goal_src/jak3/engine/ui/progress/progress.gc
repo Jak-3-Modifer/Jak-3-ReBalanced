@@ -3426,7 +3426,9 @@
                  ((or (= v1-112 1) (= v1-112 2))
                   (cond
                     ((or (= (-> s3-0 name) (text-id progress-secrets-kg-robot-intel))
-                         (= (-> s3-0 name) progress-secrets-dark-maker-intel-id))
+                         (= (-> s3-0 name) #x1371)
+                         (= (-> s3-0 name) #x1372)
+                         (= (-> s3-0 name) #x1373))
                      (set! (-> this available-title) #t)
                      (sound-play "generic-beep"))
                     ((= (-> s3-0 secret) (game-secrets gs21))

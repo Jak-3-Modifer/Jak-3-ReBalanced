@@ -4146,18 +4146,26 @@
   )
 
 (defconstant dark-maker-intel-save-mask (the-as game-items (ash 1 43)))
+(defconstant dark-jak-intel-save-mask (the-as game-items (ash 1 44)))
+(defconstant eco-creature-intel-save-mask (the-as game-items (ash 1 45)))
 
 (defmethod secret-item-option-method-12 ((this secret-item-option))
   (cond
     ((and (or (= (-> this name) (text-id progress-secrets-kg-robot-intel))
-              (= (-> this name) progress-secrets-dark-maker-intel-id))
+              (= (-> this name) #x1371)
+              (= (-> this name) #x1372)
+              (= (-> this name) #x1373))
           (not (task-node-closed? (-> this avail-after))))
      4
      )
     ((= (-> this name) (text-id progress-secrets-kg-robot-intel))
      (if (logtest? (-> *game-info* items) (game-items kg-robot-intel)) 1 0))
-    ((= (-> this name) progress-secrets-dark-maker-intel-id)
+    ((= (-> this name) #x1371)
      (if (logtest? (-> *game-info* items) dark-maker-intel-save-mask) 1 0))
+    ((= (-> this name) #x1372)
+     (if (logtest? (-> *game-info* items) dark-jak-intel-save-mask) 1 0))
+    ((= (-> this name) #x1373)
+     (if (logtest? (-> *game-info* items) eco-creature-intel-save-mask) 1 0))
     ;; The Jak toggle reflects the current player rather than a saved bit.
     ((= (-> this secret) (game-secrets gs21))
      (if (and *target* (not (focus-test? *target* dead))) 1 2)
@@ -4271,8 +4279,12 @@
     (case (-> this name)
       (((text-id progress-secrets-kg-robot-intel))
        (logior! (-> *game-info* items) (game-items kg-robot-intel)))
-      ((progress-secrets-dark-maker-intel-id)
+      ((#x1371)
        (logior! (-> *game-info* items) dark-maker-intel-save-mask))
+      ((#x1372)
+       (logior! (-> *game-info* items) dark-jak-intel-save-mask))
+      ((#x1373)
+       (logior! (-> *game-info* items) eco-creature-intel-save-mask))
       (((text-id text-0040)) (logior! (-> *game-info* items) (game-items item30)))
       (((text-id text-0041)) (logior! (-> *game-info* items) (game-items item31))))
     (when (not (hero-costume-option? (-> this name)))
@@ -4343,6 +4355,33 @@
   (let ((encoded (new 'global 'string 128 (the-as string #f))))
     (pc-encode-utf8-string (-> *dark-maker-intel-lines* index) encoded)
     (set! (-> *dark-maker-intel-encoded-lines* index) encoded)))
+
+(define *dark-jak-intel-lines*
+  (new 'static 'boxed-array :type string
+    "Now that Jak has mastered his dark form,"
+    "he can channel deadly Dark Eco"
+    "projectiles through his weapons and"
+    "absorb Dark Eco attacks."))
+(define *dark-jak-intel-encoded-lines*
+  (new 'static 'boxed-array :type string :length 4))
+(dotimes (index (-> *dark-jak-intel-lines* length))
+  (let ((encoded (new 'global 'string 128 (the-as string #f))))
+    (pc-encode-utf8-string (-> *dark-jak-intel-lines* index) encoded)
+    (set! (-> *dark-jak-intel-encoded-lines* index) encoded)))
+
+(define *eco-creature-intel-lines*
+  (new 'static 'boxed-array :type string
+    "Created through the Dark Makers'"
+    "Dark Eco experiments on the Hora Quan,"
+    "this abomination can filter four Eco types"
+    "but remains vulnerable to Light Eco"
+    "or melee attacks."))
+(define *eco-creature-intel-encoded-lines*
+  (new 'static 'boxed-array :type string :length 5))
+(dotimes (index (-> *eco-creature-intel-lines* length))
+  (let ((encoded (new 'global 'string 128 (the-as string #f))))
+    (pc-encode-utf8-string (-> *eco-creature-intel-lines* index) encoded)
+    (set! (-> *eco-creature-intel-encoded-lines* index) encoded)))
 
 (defun draw-shop-intel ((font font-context) (lines (array string)))
   (let ((center-y (-> font origin y)))
@@ -4463,8 +4502,12 @@
            (case (-> *menu-secrets-array* (-> this selected-index) name)
              (((text-id progress-secrets-kg-robot-intel))
               (draw-shop-intel arg1 *kg-robot-intel-encoded-lines*))
-             ((progress-secrets-dark-maker-intel-id)
+             ((#x1371)
               (draw-shop-intel arg1 *dark-maker-intel-encoded-lines*))
+             ((#x1372)
+              (draw-shop-intel arg1 *dark-jak-intel-encoded-lines*))
+             ((#x1373)
+              (draw-shop-intel arg1 *eco-creature-intel-encoded-lines*))
              (else
               (print-game-text (lookup-text! *common-text* (text-id text-0080) #f)
                                arg1 #f 44 (bucket-id hud-draw-hud-alpha))))

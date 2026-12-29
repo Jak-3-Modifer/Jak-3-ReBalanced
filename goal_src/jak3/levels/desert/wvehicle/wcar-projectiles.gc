@@ -730,7 +730,7 @@
                   ;; dedicated outward push below, with no vertical launch.
                   (when (= mirage-push-scale 0.0)
                     (+! (-> vehicle rbody lin-momentum y)
-                        (* (meters 80)
+                         (* (meters 70)
                            (-> vehicle info info mass)
                            (- 1.0 (/ distance radius))
                            )

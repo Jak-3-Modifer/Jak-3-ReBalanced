@@ -976,6 +976,35 @@
            )
          (set! (-> gp-0 timeout) (seconds 4))
          (let ((boss (as-type (ppointer->process (-> self parent)) prebot)))
+            ;; The regular shooting loop is faster than the animated shoulder
+            ;; can reliably track. Aim each projectile from its actual muzzle
+            ;; position at Jak's current position and movement.
+            (when (and boss *target* (-> boss next-state)
+                       (= (-> boss next-state name) 'watch-critters))
+              (let* ((aim (new 'stack 'vector))
+                     (velocity (-> *target* control transv)))
+                (vector-copy! aim (target-pos 0))
+                (let ((flight (fmin 0.5 (/ (vector-vector-xz-distance (-> gp-0 pos) aim)
+                                          (meters 60)))))
+                  (+! (-> aim x) (* (-> velocity x) flight))
+                  (+! (-> aim z) (* (-> velocity z) flight)))
+                 ;; Small independent horizontal offsets keep rapid shots
+                 ;; threatening without making every projectile perfectly aimed.
+                  (let* ((x-roll (/ (the-as int (rand-uint31-gen *random-generator*)) 256))
+                         (z-roll (/ (the-as int (rand-uint31-gen *random-generator*)) 256))
+                          (spread (if (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+                                      (meters 1.0)
+                                      (cond
+                                        ((= (-> boss stage) 3) (meters 1.5))
+                                        ((= (-> boss stage) 2) (meters 1.2))
+                                        (else (meters 1.0))))))
+                    (+! (-> aim x) (* spread
+                                       (- (the-as float (the-as number (logior #x3f800000 x-roll))) 1.5)))
+                    (+! (-> aim z) (* spread
+                                       (- (the-as float (the-as number (logior #x3f800000 z-roll))) 1.5))))
+                (vector-! (-> gp-0 vel) aim (-> gp-0 pos))
+                (vector-normalize! (-> gp-0 vel)
+                                   (* (meters 1) (fmin 60.0 (-> self clock frames-per-second))))))
            ;; The rapid final-phase shots cannot wait for the animated gun
            ;; axis to finish its shoulder blend. Aim the real projectile at
            ;; the exposed pillar cap instead of the wall behind/below it.

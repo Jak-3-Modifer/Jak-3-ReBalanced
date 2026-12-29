@@ -1531,8 +1531,22 @@
   (none)
   )
 
+(defun refill-dark-ammo-once! ((game game-info) (reward-mask game-items))
+  "Refill only Dark Ammo for a one-time mission-start reward."
+  (unless (logtest? (-> game items) reward-mask)
+    (when (logtest? (-> game features) (game-feature gun-dark-1 gun-dark-2 gun-dark-3))
+      (set! (-> game gun-ammo 3) (get-max-ammo-for-gun game (pickup-type ammo-dark))))
+    (logior! (-> game items) reward-mask))
+  (none)
+  )
+
 (defun refill-palace-ruins-patrol-start-ammo! ()
-  (refill-mission-ammo-once! *game-info* palace-patrol-ammo-claimed)
+  (let ((game *game-info*))
+    (unless (logtest? (-> game items) palace-patrol-ammo-claimed)
+      (when (logtest? (-> game features) (game-feature gun-blue-1 gun-blue-2 gun-blue-3))
+        (set! (-> game gun-ammo 2) (get-max-ammo-for-gun game (pickup-type ammo-blue))))
+      (logior! (-> game items) palace-patrol-ammo-claimed)))
+  (none)
   )
 
 (defun refill-tower-start-ammo! ()

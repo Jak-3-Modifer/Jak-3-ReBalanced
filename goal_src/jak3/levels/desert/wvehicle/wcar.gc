@@ -1088,7 +1088,7 @@
       :angular-damping 1.0
       :bounce-factor 0.4
       :friction-factor 0.5
-      :cm-offset-joint (new 'static 'vector :y 819.2 :z 2048.0 :w 1.0)
+      :cm-offset-joint (new 'static 'vector :y 0.0 :z 2048.0 :w 1.0)
       :inertial-tensor-box (new 'static 'array meters 3 (meters 6) (meters 4) (meters 10))
       )
     :extra (new 'static 'rigid-body-object-extra-info
@@ -1331,8 +1331,8 @@
         ;; Slightly longer, better-controlled travel smooths uneven terrain.
         :travel 13107.2
         :width 4096.0
-        :suspension-spring 0.3
-        :suspension-damping 0.065
+        :suspension-spring 0.35
+        :suspension-damping 0.1
         :forward-grip 1.0
         :side-grip 1.0
         :max-brake-torque 1.0
@@ -1351,7 +1351,7 @@
         :probe-y-offset -3686.4001
         :width 2867.2
         :suspension-spring 0.65
-        :suspension-damping 0.12
+        :suspension-damping 0.16
         :forward-grip 1.5
         :side-grip 1.0
         :max-brake-torque 1.0

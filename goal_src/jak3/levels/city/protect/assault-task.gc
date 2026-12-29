@@ -1541,12 +1541,13 @@
                )
         (vector-rotate-around-y! s3-1 *z-vector* f0-11)
           )
-        ;; Wave 3 presents four weapon choices.  Put each one at a distinct
-        ;; arena landmark so selecting one cannot accidentally collect another.
+        ;; The outer room nodes can place blue weapons beyond the playable
+        ;; floor. Keep those pickups between their node and the room center.
         (if (and (= (-> this current-room-index) 2)
                  (or (= arg0 (pickup-type gun-yellow-2))
                      (= arg0 (pickup-type gun-blue-1))
                      (= arg0 (pickup-type gun-blue-2))
+                     (= arg0 (pickup-type gun-blue-3))
                      (= arg0 (pickup-type gun-yellow-3))
                      )
                  )
@@ -1555,10 +1556,19 @@
                (vector-copy! s3-1 (-> this current-room node-positions 0))
                )
               (((pickup-type gun-blue-1))
-               (vector-copy! s3-1 (-> this current-room node-positions 1))
+               (let ((offset (new 'stack 'vector)))
+                 (vector-! offset (-> this current-room node-positions 1) s4-2)
+                 (vector+float*! s3-1 s4-2 offset 0.5))
                )
               (((pickup-type gun-blue-2))
-               (vector-copy! s3-1 (-> this current-room node-positions 2))
+               (let ((offset (new 'stack 'vector)))
+                 (vector-! offset (-> this current-room node-positions 2) s4-2)
+                 (vector+float*! s3-1 s4-2 offset 0.5))
+               )
+              (((pickup-type gun-blue-3))
+               (let ((offset (new 'stack 'vector)))
+                 (vector-! offset (-> this current-room node-positions 0) s4-2)
+                 (vector+float*! s3-1 s4-2 offset 0.5))
                )
               (else
                 (vector-copy! s3-1 (-> this current-room center-pos))

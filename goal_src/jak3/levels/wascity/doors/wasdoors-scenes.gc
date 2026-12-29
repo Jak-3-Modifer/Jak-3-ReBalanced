@@ -530,6 +530,10 @@
       (695 (fadeout (frame-time-30 5)))
       (10000
         (task-close! "desert-artifact-race-2-post-intro")
+        (apply ,(lambda :behavior scene-player ()
+                  (when (logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+                    (set! (-> self end-point) "wasdoors-desert"))
+                  (none)))
         (send-event "wascity-airlock-4" 'open (seconds 0))
         (send-event "wascity-airlock-5" 'open (seconds 0))
         )

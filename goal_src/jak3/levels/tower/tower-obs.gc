@@ -1038,9 +1038,9 @@
 
 (define *tower-light-shield-hint-pos*
   (new 'static 'vector
-       :x (meters -309.11)
+       :x (meters -325.67)
        :y (meters 7.99)
-       :z (meters 483.45)
+       :z (meters 469.29)
        :w 1.0
        )
   )

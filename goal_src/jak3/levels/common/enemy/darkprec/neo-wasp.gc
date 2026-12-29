@@ -199,6 +199,21 @@
 
 (set! (-> *neo-wasp-enemy-info* fact-defaults) *fact-info-neo-wasp-defaults*)
 
+(defun neo-wasp-darkjak-gun-attack? ((attack attack-info))
+  "True for Morph-Gun attacks while Jak is actively in Dark Jak form."
+  (if (and *target*
+       (nonzero? (-> *target* darkjak))
+       (focus-test? *target* dark)
+       (or (logtest? (penetrate jak-yellow-shot jak-red-shot jak-blue-shot
+                               jak-dark-shot jak-red-shockwave jak-dark-nuke
+                               jak-dark-blackhole penetrate40)
+                     (-> attack penetrate-using))
+           (and (= (-> attack mode) 'eco-red)
+                (= (handle->process (-> attack attacker)) *target*))))
+      #t
+      #f)
+  )
+
 (defun neo-wasp-dark-attack? ((arg0 event-message-block))
   "True for Dark Morph-Gun shots and Dark Jak attacks."
   (let ((attack (the-as attack-info (-> arg0 param 1))))
@@ -236,6 +251,14 @@
        (nonzero? (-> *target* darkjak))
        (focus-test? *target* dark)))
 
+(defmethod get-damage-from-attack ((this neo-wasp) (arg0 object) (arg1 event-message-block))
+  "Dark Jak's Morph Gun cannot damage Neo Wasps."
+  (let ((attack (the-as attack-info (-> arg1 param 1))))
+    (if (neo-wasp-darkjak-gun-attack? attack)
+        0.0
+        ((method-of-type hover-enemy get-damage-from-attack) this arg0 arg1)))
+  )
+
 (defmethod send-attack-from-tshape ((this neo-wasp) (arg0 process) (arg1 touching-shapes-entry) (arg2 uint))
   "Neo Wasps cannot hurt active Dark Jak, but retain their normal attacks otherwise."
   (if (neo-wasp-darkjak-target? arg0)
@@ -247,6 +270,8 @@
   (case arg2
     (('attack 'attack-no-avoid 'attack-invinc)
      (cond
+       ((neo-wasp-darkjak-gun-attack? (the-as attack-info (-> arg3 param 1)))
+        #t)
        ((and (= arg0 *target*) (nonzero? (-> *target* lightjak shield-start-time)))
         (let ((attack (the-as attack-info (-> arg3 param 1))))
            (set! (-> attack damage) 2.0)

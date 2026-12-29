@@ -15,6 +15,10 @@
   "tpage-1712.go"
   "tpage-1713.go"
   "tpage-1603.go"
+  ;; Body and equipment textures used by the Oasis Marauder art group.
+  "tpage-2114.go"
+  "tpage-1605.go"
+  "tpage-2408.go"
   "marauder-male-ag.go"
   "des-beast-ag.go"
   "daxter-highres-ag.go"

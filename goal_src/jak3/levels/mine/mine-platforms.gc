@@ -179,6 +179,7 @@
    (spooler            handle)
    (sync-offset        float)
    (hero-pulse-until   time-frame)
+   (light-freeze-speed? symbol)
    )
   (:state-methods
     idle
@@ -303,6 +304,7 @@
   (set! (-> this sound-gear) (the-as uint (new-sound-id)))
   (set! (-> this spooler) (the-as handle #f))
   (set! (-> this hero-pulse-until) (the-as time-frame 0))
+  (set! (-> this light-freeze-speed?) #f)
   (when (string= (-> this name) "min-moving-plat-2")
     (let ((s5-2 (get-process *default-dead-pool* min-moving-plat-spooler #x4000 1)))
       (set! (-> this spooler)
@@ -519,6 +521,21 @@
       (unless (hero-mine-engine-platform? self)
         (sync-now! (-> self sync) 0.6))
       (until #f
+        (let ((freeze? (if (and *target*
+                                (or (= (-> *target* state) target-lightjak-freeze)
+                                    (handle->process (-> *target* lightjak freeze-control))))
+                           #t
+                           #f)))
+          (when (!= freeze? (-> self light-freeze-speed?))
+            (let ((phase (if (hero-mine-engine-platform? self)
+                             0.0
+                             (get-norm! (-> self sync) 0))))
+              (if freeze?
+                  (set! (-> self sync period) (the-as uint (/ (the int (-> self sync period)) 2)))
+                  (set! (-> self sync period) (* (-> self sync period) 2)))
+              (unless (hero-mine-engine-platform? self)
+                (sync-now! (-> self sync) phase))
+              (set! (-> self light-freeze-speed?) (if freeze? #t #f)))))
         (let ((f30-1
                 (if (hero-mine-engine-platform? self)
                     ;; Advance from the last displayed frame, not global sync
@@ -569,6 +586,7 @@
   ((animation-speed  float)
    (sync             sync-linear  :inline)
    (sound-loop-id    sound-id)
+   (light-freeze-speed? symbol)
    )
   (:state-methods
     idle
@@ -638,6 +656,25 @@
        (or (string= (-> this name) "min-rotating-plat-1")
            (string= (-> this name) "min-rotating-plat-2"))))
 
+(defun mine-rotating-plat-update-freeze-speed! ((this min-rotating-plat))
+  (when (or (string= (-> this name) "min-rotating-plat-1")
+            (string= (-> this name) "min-rotating-plat-2"))
+    (let ((freeze? (if (and *target*
+                            (or (= (-> *target* state) target-lightjak-freeze)
+                                (handle->process (-> *target* lightjak freeze-control))))
+                       #t
+                       #f)))
+      (when (!= freeze? (-> this light-freeze-speed?))
+        (let ((phase (if (hero-mine-blue-rotating-plat? this)
+                         0.0
+                         (get-norm! (-> this sync) 0))))
+          (if freeze?
+              (set! (-> this sync period) (the-as uint (/ (the int (-> this sync period)) 2)))
+              (set! (-> this sync period) (* (-> this sync period) 2)))
+          (unless (hero-mine-blue-rotating-plat? this)
+            (sync-now! (-> this sync) phase))
+          (set! (-> this light-freeze-speed?) freeze?))))))
+
 (defmethod init-from-entity! ((this min-rotating-plat) (arg0 entity-actor))
   "Set up a newly created process from the entity that created it."
   (let ((t9-0 (method-of-type mine-platform-base init-from-entity!)))
@@ -678,6 +715,7 @@
     )
   (ja-post)
   (set! (-> this sound-loop-id) (new-sound-id))
+  (set! (-> this light-freeze-speed?) #f)
   ;; Old saved activation flags must not bypass beam power in Hero Mode.
   (when (hero-mine-blue-rotating-plat? this)
     (go (method-of-object this blue-powered)))
@@ -707,6 +745,7 @@
       (set! (-> self skel root-channel 0 frame-num) held-frame))
     (until #f
       (unless (hero-mine-blue-rotating-plat? self) (go-virtual idle))
+      (mine-rotating-plat-update-freeze-speed! self)
       (if (and (not (paused?))
                (or *hero-mine-ring-active?*
                    (not (time-elapsed? (-> self state-time) *hero-mine-rotating-power-duration*))))
@@ -755,6 +794,7 @@
     (ja-no-eval :group! min-rotating-plat-idle-ja :num! min)
     (sync-now! (-> self sync) 0.0)
     (until #f
+      (mine-rotating-plat-update-freeze-speed! self)
       (let ((f0-3 (* (if (or (string= (-> self name) "min-rotating-plat-1")
                               (string= (-> self name) "min-rotating-plat-2")
                               )

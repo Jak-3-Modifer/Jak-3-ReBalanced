@@ -325,8 +325,12 @@
          (case (-> *menu-secrets-array* (-> this selected-index) name)
            (((text-id progress-secrets-kg-robot-intel))
             (draw-shop-intel arg1 *kg-robot-intel-encoded-lines*))
-           ((progress-secrets-dark-maker-intel-id)
+           ((#x1371)
             (draw-shop-intel arg1 *dark-maker-intel-encoded-lines*))
+           ((#x1372)
+            (draw-shop-intel arg1 *dark-jak-intel-encoded-lines*))
+           ((#x1373)
+            (draw-shop-intel arg1 *eco-creature-intel-encoded-lines*))
            (else
                (string-format (lookup-text! *common-text* (text-id text-0080) #f))
                (print-game-text *temp-string* arg1 #f 44 (bucket-id hud-draw-hud-alpha))))

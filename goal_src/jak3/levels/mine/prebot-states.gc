@@ -7,6 +7,25 @@
 
 ;; DECOMP BEGINS
 
+(define *prebot-shoot-hint-active?* #f)
+(define *prebot-shoot-hint-shown* 0)
+(define *prebot-shoot-hint-first-deaths* 0)
+(define *prebot-shoot-hint-start* (the-as time-frame 0))
+(define *prebot-first-shot-pending?* #f)
+(define *prebot-shoot-last-player-health* 0.0)
+(define *prebot-shoot-hit-pause?* #f)
+(define *prebot-shoot-hit-time* (the-as time-frame 0))
+
+(defun prebot-draw-shoot-hint ()
+  (let ((font (new 'stack 'font-context *font-default-matrix* 36 300 0.0
+                   (font-color white) (font-flags shadow kerning middle middle-vert large))))
+    (set-width! font 440)
+    (set-height! font 60)
+    (set-scale! font 0.65)
+    (pc-encode-utf8-string "Press <PAD_R1>" *pc-encoded-temp-string*)
+    (print-game-text *pc-encoded-temp-string* font #f 44 (bucket-id hud-draw-hud-alpha)))
+  (none))
+
 (defbehavior prebot-neck-callback prebot ((arg0 cspace) (arg1 transformq))
   (cspace<-parented-transformq-joint! arg0 arg1)
   (let* ((s4-0 (vector<-cspace! (new 'stack-no-clear 'vector) arg0))
@@ -100,7 +119,7 @@
   )
 
 (define *prebot-hero3-damage-required* 99.0)
-(define *prebot-hero3-pillar-shot-delay* (seconds 0.2))
+(define *prebot-hero3-pillar-shot-delay* (seconds 0.45))
 (define *prebot-hero3-pillar-fire-speed* 4.0)
 
 (defun prebot-hero3? ((boss prebot))
@@ -742,12 +761,14 @@
         ((let ((v1-39 (ja-group)))
            (and v1-39 (= v1-39 prebot-gun-fire-ja))
            )
-         ;; Keep the firing recovery within the 0.75-second 80 RPM window.
+          ;; Hero stage three starts its cooldown at the shot, so finish the
+          ;; animation before the next 0.45-second firing opportunity.
          (ja :num! (seek! max (if (prebot-hero3? self) *prebot-hero3-pillar-fire-speed* 1.3333334)))
          (when (ja-done? 0)
            (ja-channel-push! 1 (seconds 0.2))
            (ja :group! prebot-gun-target-ja :num! min)
-           (set-time! (-> self state-time))
+            (unless (prebot-hero3? self)
+              (set-time! (-> self state-time)))
            )
          )
         ((let ((v1-60 (ja-group)))
@@ -769,7 +790,7 @@
                )
              )
            )
-         ;; 80 RPM: one Prebot gun shot every 0.75 seconds.
+          ;; Hero stage three fires every 0.45 seconds; other stages keep 0.75.
          (when (time-elapsed? (-> self state-time) (if (prebot-hero3? self) *prebot-hero3-pillar-shot-delay* (seconds 0.75)))
            (set-time! (-> self state-time))
            (unless (prebot-hero3? self)
@@ -1549,9 +1570,27 @@
   :event prebot-handler
   :enter (behavior ()
     (set-time! (-> self state-time))
+    (set! *prebot-shoot-hint-active?* #f)
+    (set! *prebot-first-shot-pending?* #f)
+    (set! *prebot-shoot-hit-pause?* #f)
+    (set! *prebot-shoot-last-player-health*
+          (if *target* (-> *target* fact health) 0.0))
     )
   :trans (behavior ()
     (let ((v1-2 (ja-group)))
+      (when *target*
+        (let ((health (-> *target* fact health)))
+          (when (and (< health *prebot-shoot-last-player-health*)
+                     (not (logtest? (-> *game-info* secrets) (game-secrets hero-mode)))
+                     (or (= (-> self stage) 2) (= (-> self stage) 3))
+                     v1-2
+                     (or (= v1-2 prebot-gun-target-ja) (= v1-2 prebot-gun-fire-ja)))
+            (set-time! *prebot-shoot-hit-time*)
+            (set! *prebot-shoot-hit-pause?* #t))
+          (set! *prebot-shoot-last-player-health* health)))
+      (when (and *prebot-shoot-hit-pause?*
+                 (time-elapsed? *prebot-shoot-hit-time* (seconds 0.75)))
+        (set! *prebot-shoot-hit-pause?* #f))
       (cond
         ((and v1-2 (= v1-2 prebot-gun-from-tentacle-ja))
          (ja :num! (seek!))
@@ -1559,11 +1598,22 @@
            (ja-channel-push! 1 (seconds 0.2))
            (ja :group! prebot-gun-target-ja :num! min)
            (set-time! (-> self state-time))
+            (set! *prebot-first-shot-pending?*
+                  (and (= (-> self stage) 1)
+                       (not (logtest? (-> *game-info* secrets) (game-secrets hero-mode)))))
+           (when (or (zero? *prebot-shoot-hint-shown*)
+                     (and (= *prebot-shoot-hint-shown* 1)
+                          (> (-> *game-info* task-deaths) *prebot-shoot-hint-first-deaths*)))
+             (when (zero? *prebot-shoot-hint-shown*)
+               (set! *prebot-shoot-hint-first-deaths* (-> *game-info* task-deaths)))
+             (+! *prebot-shoot-hint-shown* 1)
+             (set-time! *prebot-shoot-hint-start*)
+             (set! *prebot-shoot-hint-active?* #t))
            )
          )
         ((and v1-2 (= v1-2 prebot-gun-fire-ja))
-         ;; Keep the firing recovery within the 0.75-second 80 RPM window.
-         (ja :num! (seek! max 2.0))
+         ;; Finish the firing animation within the 0.35-second shot interval.
+         (ja :num! (seek! max 5.0))
          (when (ja-done? 0)
            (if (= (-> self stage-hit-points) 1.0)
                (begin
@@ -1573,7 +1623,6 @@
                (begin
                  (ja-channel-push! 1 (seconds 0.2))
                  (ja :group! prebot-gun-target-ja :num! min)
-                 (set-time! (-> self state-time))
                  )
                )
            )
@@ -1587,19 +1636,29 @@
                (ja :group! prebot-gun-stow-again-ja :num! min)
                )
              (begin
-               (blend-on! (-> self shoulder-aim-jm) (seconds 0.25) 1.0 #f)
+               (blend-on! (-> self shoulder-aim-jm) (seconds 0.05) 1.0 #f)
                (let ((aim (new 'stack-no-clear 'vector)))
                  (vector-copy! aim (target-pos 0))
                  (prebot-lead-jak! self aim)
                  (set-target! (-> self shoulder-aim-jm) aim))
-               ;; 80 RPM: one Prebot gun shot every 0.75 seconds.
-               (when (time-elapsed? (-> self state-time) (seconds 0.75))
+                 ;; Normal stages: 0.85, 0.75, 0.65 seconds. Stage one waits
+                ;; one second before its first shot. Keep Hero timing intact.
+                (when (and (not *prebot-shoot-hit-pause?*)
+                           (time-elapsed? (-> self state-time)
+                                          (cond
+                                            ((logtest? (-> *game-info* secrets) (game-secrets hero-mode))
+                                             (if (= (-> self stage) 3) (seconds 0.45) (seconds 0.35)))
+                                             ((= (-> self stage) 3) (seconds 0.65))
+                                             ((= (-> self stage) 2) (seconds 0.75))
+                                            ((= (-> self stage) 1)
+                                              (if *prebot-first-shot-pending?* (seconds 1) (seconds 0.85)))
+                                            (else (seconds 0.35)))))
                  (send-event (handle->process (-> self gun)) 'fire)
+                  (set! *prebot-first-shot-pending?* #f)
                  ;; Start the cooldown at the shot, not after the fire
                  ;; animation. Otherwise that animation adds an extra delay.
                  (set-time! (-> self state-time))
                  (prebot-light-flash 1.0 0.4 0.0)
-                 (blend-to-off! (-> self shoulder-aim-jm) (seconds 0.1) #f)
                  (ja-channel-push! 1 (seconds 0.1))
                  (ja :group! prebot-gun-fire-ja :num! min)
                  )
@@ -1685,6 +1744,11 @@
   :post (behavior ()
     (transform-post)
     (do-push-aways (-> self root))
+    (when *prebot-shoot-hint-active?*
+      (if (time-elapsed? *prebot-shoot-hint-start* (seconds 3))
+          (set! *prebot-shoot-hint-active?* #f)
+          (when (and (not (paused?)) (not (movie?)))
+            (prebot-draw-shoot-hint))))
     )
   )
 

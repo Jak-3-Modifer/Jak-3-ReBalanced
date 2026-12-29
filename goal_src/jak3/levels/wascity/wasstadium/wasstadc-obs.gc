@@ -1946,8 +1946,6 @@
   )
 
 ;; WARN: disable def twice: 66. This may happen when a cond (no else) is nested inside of another conditional, but it should be rare.
-(define-extern arm-arena-fight-1-dark-jak-hint! (function none))
-
 (defmethod taskman-event-handler ((this task-manager-arena-fight-base) (arg0 process) (arg1 int) (arg2 symbol) (arg3 event-message-block))
   (case arg2
     (('killed)
@@ -1957,9 +1955,6 @@
            (set! (-> this marauder s4-0 handle) (the-as handle #f))
            (set! (-> this last-count) (-> this count))
            (+! (-> this count) -1)
-           (when (and (zero? (-> this count))
-                      (= (-> this node-info task) (game-task arena-fight-1)))
-             (arm-arena-fight-1-dark-jak-hint!))
            (+! (-> this crowd-intensity) 10.0)
            (if *crowd-manager*
                (send-event (ppointer->process *crowd-manager*) 'intensity #x3f800000)

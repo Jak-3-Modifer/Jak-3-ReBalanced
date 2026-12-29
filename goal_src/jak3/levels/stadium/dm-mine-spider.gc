@@ -641,9 +641,44 @@
   100.0
   )
 
+(defmethod send-attack-from-tshape ((this dm-mine-spider) (arg0 process) (arg1 touching-shapes-entry) (arg2 uint))
+  "Dark Jak is immune to DM Mine Spider contact attacks."
+  (if (and (= arg0 *target*)
+           (nonzero? (-> *target* darkjak))
+           (focus-test? *target* dark))
+      #f
+      ((method-of-type nav-enemy send-attack-from-tshape) this arg0 arg1 arg2))
+  )
+
+(defmethod get-damage-from-attack ((this dm-mine-spider) (arg0 object) (arg1 event-message-block))
+  "Dark Jak's Morph Gun cannot damage DM Mine Spiders."
+  (let ((attack (the-as attack-info (-> arg1 param 1))))
+    (if (and *target*
+             (nonzero? (-> *target* darkjak))
+             (focus-test? *target* dark)
+             (or (darkjak-player-gun-attack? attack)
+                 (logtest? (penetrate jak-yellow-shot jak-red-shot jak-blue-shot
+                                      jak-dark-shot jak-red-shockwave jak-dark-nuke
+                                      jak-dark-blackhole penetrate40)
+                           (-> attack penetrate-using))))
+        0.0
+        ((method-of-type nav-enemy get-damage-from-attack) this arg0 arg1)))
+  )
+
 (defmethod event-handler ((this dm-mine-spider) (arg0 process) (arg1 int) (arg2 symbol) (arg3 event-message-block))
   "Commmon handler for events."
   (case arg2
+    (('attack 'attack-no-avoid 'attack-invinc)
+     (let* ((attack (the-as attack-info (-> arg3 param 1)))
+            (penetration (-> attack penetrate-using)))
+       (if (or (logtest? (penetrate dark-skin dark-punch dark-bomb dark-smack
+                                  jak-dark-shot jak-dark-nuke jak-dark-blackhole)
+                          penetration)
+               (= (-> attack mode) 'gravity-end)
+               (darkjak-player-gun-attack? attack))
+           #t
+           ((method-of-type nav-enemy event-handler) this arg0 arg1 arg2 arg3))
+       ))
     (('touched)
      (let ((v1-1 (as-type arg0 process-drawable)))
        (when v1-1

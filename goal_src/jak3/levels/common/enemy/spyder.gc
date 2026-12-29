@@ -938,6 +938,12 @@
   :event (behavior ((proc process) (argc int) (message symbol) (block event-message-block))
     (case message
       (('event-attack)
+       (let ((focus (as-type (handle->process (-> self focus handle)) process-focusable)))
+         (when (and focus (= focus *target*) (focus-test? focus in-air))
+           (let* ((muzzle (-> self fire-info 0))
+                  (position (get-trans focus 0))
+                  (flight-time (fmin 0.8 (/ (vector-vector-distance muzzle position) 307200.0))))
+             (vector+float*! (-> self fire-info 1) position (get-transv focus) flight-time))))
        (fire-shot self (-> self fire-info) 307200.0)
        )
       (else

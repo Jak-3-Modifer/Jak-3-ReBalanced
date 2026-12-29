@@ -97,6 +97,8 @@ Do not change completion flags: these tables are runtime configuration, not save
           (-> *game-info* sub-task-list (game-task-node desert-catch-lizards-introduction)))
         (hover-task (-> *game-info* play-list (game-task desert-hover)))
         (rescue-task (-> *game-info* play-list (game-task desert-rescue)))
+        (artifact-race-2-task (-> *game-info* play-list (game-task desert-artifact-race-2)))
+        (artifact-race-2-node (-> *game-info* sub-task-list (game-task-node desert-artifact-race-2-race)))
         (rescue-vehicle-node (-> *game-info* sub-task-list (game-task-node desert-rescue-get-vehicle)))
         (rescue-node (-> *game-info* sub-task-list (game-task-node desert-rescue-rescue)))
         (catch-lizards-vehicle-node
@@ -159,6 +161,13 @@ Do not change completion flags: these tables are runtime configuration, not save
           ;; vehicle picked after a retry is the same one the rescue manager
           ;; adopts when the player enters the desert.
           (set! (-> rescue-task play-continue) "wasdoors-desert")
+          ;; The Race 2 intro returns to the garage so the player can choose
+          ;; an owned vehicle before entering the desert.
+          (set! (-> artifact-race-2-task play-continue) "wasdoors-desert")
+          (set! (-> artifact-race-2-node reset restart-info retry continue) "wasdoors-desert")
+          (set! (-> artifact-race-2-node reset quit-info retry continue) "wasdoors-desert")
+          (set! (-> artifact-race-2-node reset fail-info fail continue) "wasdoors-desert")
+          (set! (-> artifact-race-2-node reset death-info fail continue) "wasdoors-desert")
           (set! (-> rescue-node reset restart-info retry continue) "wasdoors-desert")
           (set! (-> rescue-node reset quit-info retry continue) "wasdoors-desert")
           (set! (-> rescue-node reset fail-info fail continue) "wasdoors-desert")
@@ -202,6 +211,11 @@ Do not change completion flags: these tables are runtime configuration, not save
           (set! (-> rescue-vehicle-node manager index) 2)
           ;; Keep the original Sand Shark continuation for Normal Mode.
           (set! (-> rescue-task play-continue) "wasdoors-desert-snake")
+          (set! (-> artifact-race-2-task play-continue) "desert-start-snake")
+          (set! (-> artifact-race-2-node reset restart-info retry continue) "desert-start-snake")
+          (set! (-> artifact-race-2-node reset quit-info retry continue) "desert-start-snake")
+          (set! (-> artifact-race-2-node reset fail-info fail continue) "desert-start-snake")
+          (set! (-> artifact-race-2-node reset death-info fail continue) "desert-start-snake")
           (set! (-> rescue-node reset restart-info retry continue) "wasdoors-desert-snake")
           (set! (-> rescue-node reset quit-info retry continue) "wasdoors-desert-snake")
           (set! (-> rescue-node reset fail-info fail continue) "wasdoors-desert-snake")

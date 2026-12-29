@@ -84,15 +84,20 @@
                 (set! (-> params entity) #f)
                 (set! (-> params art-level) 'deshover)
                 (set! (-> params directed?) #f)
+                ;; Car roots do not necessarily sit at the infantry's foot height.
                 (set! (-> params no-initial-move-to-ground?) #f)
                 (set! (-> params multi-focus) #t)
-                (set! (-> params skip-jump) #t)
+                (set! (-> params skip-jump) #f)
                 (let ((soldier (as-type
                                  (ppointer->process (process-spawn marauder this params
                                                                   :name "hover-marauder" :to this))
                                  marauder)))
                   (when soldier
                     (change-to mesh soldier)
+                    ;; The soldier is initialized before the squad mesh is
+                    ;; assigned. Discard the old polygon so pursuit can bind
+                    ;; to the mesh used by this encounter.
+                    (set! (-> soldier nav state current-poly) (the-as nav-poly #f))
                     (reset-to-collide-spec (-> soldier focus) (collide-spec jak bot hit-by-others-list player-list jak-vehicle))
                     (let ((drop (new 'stack-no-clear 'wvehicle-ai-drop-off-params)))
                       (set! (-> drop proc) soldier)

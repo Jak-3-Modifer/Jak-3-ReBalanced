@@ -11,8 +11,8 @@
 (define *hero-compass-camera-heading* 0.0)
 (define *hero-compass-last-draw-frame* -1)
 
-;;;; Compass is a purchasable kiosk item. Active Radar uses camera-relative
-;; bearings and an orange player-heading indicator; ordinary compass unchanged.
+;;;; Compass is a purchasable kiosk item. Active Radar uses vehicle-relative
+;; bearings while driving and camera-relative bearings on foot.
 
 ;; These colors are deliberately allocated once.  The compass is drawn every
 ;; frame, and allocating a new static rgba for every live contact eventually
@@ -28,7 +28,7 @@
   (none))
 (clear-hero-hover-painted-beasts!)
 
-(define *hero-radar-range* (meters 45))
+(define *hero-radar-range* (meters 200))
 (define *hero-radar-green* (new 'static 'rgba :r 40 :g 235 :b 75 :a 128))
 (define *hero-radar-red* (new 'static 'rgba :r 255 :g 40 :b 40 :a 128))
 (define *hero-radar-blue* (new 'static 'rgba :r 38 :g 140 :b 255 :a 128))
@@ -59,6 +59,17 @@
   ;; must not reverse the marker. Positive is screen-right, negative is left.
   (unwrap-angle (- world-bearing *hero-compass-camera-heading*)))
 
+(defun hero-compass-radar-relative-angle ((world-bearing float))
+  (let ((vehicle (handle->process (-> *target* pilot vehicle))))
+    (if (and vehicle (nonzero? vehicle)
+             (-> (the-as process-drawable vehicle) root))
+        (let ((forward (vector-z-quaternion! (new 'stack-no-clear 'vector)
+                                             (-> (the-as process-drawable vehicle) root quat))))
+          (if (> (+ (square (-> forward x)) (square (-> forward z))) 0.0001)
+              (unwrap-angle (- world-bearing (atan (-> forward x) (-> forward z))))
+              (hero-compass-camera-relative-angle world-bearing)))
+        (hero-compass-camera-relative-angle world-bearing))))
+
 (defun hero-active-radar-map-position! ((entry connection-minimap) (pos vector))
   ;; Mirror minimap.draw-connection's position sources without waiting for its
   ;; draw pass to refresh last-world-pos (the compass can run before the map).
@@ -85,10 +96,10 @@
     (let* ((player (target-pos 0))
            (dx (- (-> pos x) (-> player x))) (dz (- (-> pos z) (-> player z))))
       (when (> (+ (square dx) (square dz)) 1.0)
-        (let ((bearing (hero-compass-camera-relative-angle (hero-active-radar-bearing pos))))
-          ;; Ahead in the camera view is centered. Both rear directions meet
+        (let ((bearing (hero-compass-radar-relative-angle (hero-active-radar-bearing pos))))
+          ;; Ahead of the vehicle is centered. Both rear directions meet
           ;; at the strip edges, without reversing the enemy-player vector.
-          (draw-sprite2d-xy buf (- (the int (+ center (* (/ bearing 32768.0) half-width))) 2)
+          (draw-sprite2d-xy buf (- (the int (- center (* (/ bearing 32768.0) half-width))) 2)
                             (+ y 6) 5 5 color #x3fffff)))))
   (none))
 
@@ -157,10 +168,13 @@
                          (not (-> *screen-shot-work* hud-enable)))))
       (set! *hero-compass-last-draw-frame* (-> *display* base-clock frame-counter))
       (let* ((scale (-> *video-params* relative-x-scale))
-             ;; Centered in the HUD's 512-wide space, including 4:3 displays.
-             (center 256.0)
-             (y 12)
-             (half-width (* 52.0 scale)))
+             (timer (process-by-name "hud-timer" *active-pool*))
+             (timer-visible? (and timer (< (-> (the-as hud-timer timer) offset) 0.5)))
+             ;; The manual tachometer occupies the lower left; keep the radar
+             ;; immediately above it while the centered timer owns the top.
+             (center (if timer-visible? (* 53.0 scale) 256.0))
+             (y (if timer-visible? 255 12))
+             (half-width (* (if timer-visible? 43.0 52.0) scale)))
         ;; Always update the player-relative heading so North tracks the player
         ;; facing direction both on foot and in any vehicle.
         (let ((forward (vector-z-quaternion! (new 'stack-no-clear 'vector)
@@ -177,7 +191,7 @@
                             *hero-compass-line-color* #x3fffff)
           (draw-sprite2d-xy buf (- (the int (+ center
                               (if (hero-active-radar-on?)
-                                  (* (/ (hero-compass-camera-relative-angle *hero-desert-compass-heading*) 32768.0) half-width)
+                                  (* (/ (hero-compass-radar-relative-angle *hero-desert-compass-heading*) 32768.0) half-width)
                                   0.0))) 1) (- y 5) 2 4
                             *hero-compass-center-color* #x3fffff))
         (when (hero-active-radar-on?) (draw-hero-active-radar! center y half-width))
@@ -189,13 +203,13 @@
                          (font-color default) (font-flags shadow kerning large middle))))
           (set-width! font 30)
           (set-height! font 16)
-          ;; North shares the camera-relative radar scale while equipped.
+          ;; North shares the radar reference and scale while equipped.
           ;; The ordinary compass still positions North relative to Jak.
           (let ((radar? (hero-active-radar-on?))
                 (upgraded? (logtest? (-> *game-info* items) (the-as game-items (ash 1 52)))))
             (dotimes (i (if upgraded? 4 1))
               (let* ((bearing (case i ((0) 0.0) ((1) 16384.0) ((2) 32768.0) (else -16384.0)))
-                     (delta (if radar? (hero-compass-camera-relative-angle bearing)
+                     (delta (if radar? (hero-compass-radar-relative-angle bearing)
                                 (unwrap-angle (- bearing *hero-desert-compass-heading*)))))
                 (when (<= (fabs delta) (if (or radar? upgraded?) 32768.0 14336.0))
                   ;; print-game-text centers inside origin + width/2, not at origin.
@@ -338,6 +352,33 @@
   (none)
   )
 
+(define *mine-light-eco-hud-pos*
+  (new 'static 'vector :x (meters -87.03) :y (meters -12.00)
+       :z (meters 82.79) :w 1.0))
+
+(define *mine-light-eco-hud-pos-2*
+  (new 'static 'vector :x (meters -52.72) :y (meters 17.99)
+       :z (meters 175.97) :w 1.0))
+
+(define *factory-light-eco-hud-pos*
+  (new 'static 'vector :x (meters 9.40) :y (meters 422.07)
+       :z (meters -209.82) :w 1.0))
+
+(defun mine-light-eco-hud-trigger? ()
+  (and *target*
+       (or (= (level-status? *level* 'minea #f) 'active)
+           (= (level-status? *level* 'mineb #f) 'active)
+           (= (level-status? *level* 'minec #f) 'active)
+           (= (level-status? *level* 'factoryc #f) 'active))
+       (not (focus-test? *target* dead teleporting))
+       (or (and (or (= (level-status? *level* 'minea #f) 'active)
+                    (= (level-status? *level* 'mineb #f) 'active)
+                    (= (level-status? *level* 'minec #f) 'active))
+                (or (< (vector-vector-distance (target-pos 0) *mine-light-eco-hud-pos*) (meters 3))
+                    (< (vector-vector-distance (target-pos 0) *mine-light-eco-hud-pos-2*) (meters 3))))
+           (and (= (level-status? *level* 'factoryc #f) 'active)
+                (< (vector-vector-distance (target-pos 0) *factory-light-eco-hud-pos*) (meters 5))))))
+
 (defmethod draw ((this hud-health))
   (set-hud-piece-position!
     (-> this sprites 3)
@@ -348,6 +389,11 @@
   (set-as-offset-from! (-> this sprites 0) (-> this sprites 3 pos) 20 20)
   (set-as-offset-from! (-> this sprites 1) (-> this sprites 3 pos) 10 64)
   (set! (-> this sprites 1 scale-y) (* -0.098000005 (the float (-> this values 5 current))))
+  (set! (-> this sprites 1 color w)
+        (if (and (mine-light-eco-hud-trigger?)
+                 (< (mod (-> *display* game-clock frame-counter) (seconds 0.5)) (seconds 0.25)))
+            32
+            128))
   (cond
     ((nonzero? (-> this values 5 current))
      (let ((f30-1
@@ -461,6 +507,17 @@
   )
 
 (defmethod update-values! ((this hud-health))
+  (if (mine-light-eco-hud-trigger?)
+      (begin
+        (unless (-> this mine-eco-force?)
+          (set! (-> this mine-eco-was-show?) (logtest? (-> this flags) (hud-flags show)))
+          (set! (-> this mine-eco-force?) #t)
+          (logior! (-> this flags) (hud-flags show)))
+        (set-time! (-> this trigger-time)))
+      (when (-> this mine-eco-force?)
+        (set! (-> this mine-eco-force?) #f)
+        (unless (-> this mine-eco-was-show?)
+          (logclear! (-> this flags) (hud-flags show)))))
   (set! (-> this values 0 target) (the int (-> *target* fact health)))
   (set! (-> this values 1 target) (the-as int (-> *target* fact health-pickup-time)))
   (set! (-> this values 2 target)
@@ -481,6 +538,8 @@
   )
 
 (defmethod init-callback ((this hud-health))
+  (set! (-> this mine-eco-force?) #f)
+  (set! (-> this mine-eco-was-show?) #f)
   (set! (-> this gui-id)
         (add-process *gui-control* this (gui-channel hud-lower-left-1) (gui-action hidden) (-> this name) 81920.0 0)
         )
